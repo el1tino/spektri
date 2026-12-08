@@ -43,7 +43,7 @@ from spektri.core.ratelimit import RateLimits
 from spektri.core.redact import RedactionMode, Redactor
 from spektri.core.scope import PROOF_LABEL, ScopeGuard, load_scope, parse_endpoint, scope_summary
 from spektri.core.store import Store
-from spektri.core.textio import read_csv
+from spektri.core.textio import file_present, read_csv
 from spektri.policy.loader import import_bundle, load_file
 from spektri.report.context import ReportInputs, build_context
 from spektri.report.render import render_html, render_json, write_report
@@ -827,7 +827,7 @@ def assets_import(
         load_assets,
     )
 
-    existing = load_assets(output) if output.exists() and not force else AssetsFile()
+    existing = load_assets(output) if file_present(output) and not force else AssetsFile()
     rows = read_csv(csv_file).rows
     for row in rows:
         data: dict[str, Any] = {k: v for k, v in row.items() if v}

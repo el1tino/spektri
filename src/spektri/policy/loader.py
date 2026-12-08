@@ -205,7 +205,9 @@ def import_bundle(
 
 
 def load_local_overrides(path: Path | None) -> LocalOverrides | None:
-    if path is None or not path.exists():
+    """Load policy.local.yaml. A missing file given by name is an error: silently
+    dropping the operator's stricter rules would weaken the policy."""
+    if path is None:
         return None
     try:
         data = yaml.safe_load(read_text(path)) or {}

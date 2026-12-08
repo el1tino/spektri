@@ -34,6 +34,21 @@ def read_text(path: Path) -> str:
     return decode_text(path.read_bytes())
 
 
+def file_present(path: Path) -> bool:
+    """Whether an optional file such as ./assets.yaml exists.
+
+    Raises SpektriError when that cannot be told, for example when the working directory
+    is not readable, rather than quietly running without the operator's file.
+    """
+    try:
+        path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as exc:
+        raise SpektriError(f"cannot check for {path}: {exc.strerror or exc}") from exc
+    return True
+
+
 @dataclass(frozen=True)
 class CsvTable:
     columns: list[str]  # lower-case, stripped header names

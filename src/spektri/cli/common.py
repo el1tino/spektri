@@ -18,6 +18,7 @@ from spektri.core.config import Settings, load_settings
 from spektri.core.errors import EXIT_ERROR, SpektriError
 from spektri.core.paths import db_path, installed_policy_dir
 from spektri.core.store import Store
+from spektri.core.textio import file_present
 from spektri.policy.effective import EffectivePolicy
 from spektri.policy.loader import LoadedPolicy, current_policy, load_local_overrides
 
@@ -100,7 +101,7 @@ def load_policy(
     cfg = settings()
     loaded = current_policy(installed_policy_dir())
     local = load_local_overrides(
-        local_path or (DEFAULT_LOCAL_POLICY if DEFAULT_LOCAL_POLICY.exists() else None)
+        local_path or (DEFAULT_LOCAL_POLICY if file_present(DEFAULT_LOCAL_POLICY) else None)
     )
     effective = EffectivePolicy(loaded.bundle, profiles or cfg.policy.profiles, local)
     return loaded, effective
@@ -122,7 +123,7 @@ def audit_log(store: Store) -> AuditLog:
 def default_if_exists(path: Path | None, default: Path) -> Path | None:
     if path is not None:
         return path
-    return default if default.exists() else None
+    return default if file_present(default) else None
 
 
 def echo_json(data: Any) -> None:

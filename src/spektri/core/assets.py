@@ -67,7 +67,9 @@ class AssetsFile(BaseModel):
 
 
 def load_assets(path: Path | None) -> AssetsFile:
-    if path is None or not path.exists():
+    """Load an assets file. ``None`` means none was given or found; a missing file given
+    by name is an error, so a mistyped path is never silently ignored."""
+    if path is None:
         return AssetsFile()
     try:
         data: Any = yaml.safe_load(read_text(path)) or {}

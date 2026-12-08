@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -269,3 +271,48 @@ def test_init_reads_semicolon_csv_with_bom(tmp_path: Path) -> None:
     src.write_text("﻿target;owner\r\n10.0.0.1;Mari\r\n", encoding="utf-8")
     scope = _init(tmp_path / "out", "--targets-csv", str(src))
     assert "10.0.0.1" in scope.read_text()
+
+
+def test_mistyped_assets_or_local_policy_path_is_an_error(tmp_path: Path) -> None:
+    scope = str(_init(tmp_path, "--target", "127.0.0.2", "--port", "9"))
+    for option in ("--assets", "--policy-local"):
+        code, out = cli("scan", "network", "--scope", scope, option, str(tmp_path / "typo.yaml"))
+        assert code == 2, out
+        assert "typo.yaml" in out and "internal error" not in out
+
+
+def test_unreadable_working_directory_is_a_clear_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scope = str(_init(tmp_path, "--target", "127.0.0.2", "--port", "9"))
+    real_stat = Path.stat
+
+    def stat(self: Path, **kwargs: bool) -> os.stat_result:
+        if str(self) == "policy.local.yaml":
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_stat(self, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    code, out = cli("scan", "network", "--scope", scope)
+    assert code == 2, out
+    assert "cannot check for policy.local.yaml: Permission denied" in out
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0, reason="root ignores directory permissions"
+)
+def test_scan_from_a_directory_the_user_cannot_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Docker lab runs the scanner as another user in a home it cannot read."""
+    scope = str(_init(tmp_path, "--target", "127.0.0.2", "--port", "9"))
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    monkeypatch.chdir(locked)
+    locked.chmod(0)
+    try:
+        code, out = cli("scan", "network", "--scope", scope)
+    finally:
+        locked.chmod(0o700)
+    assert code == 2, out
+    assert "cannot check for" in out and "internal error" not in out

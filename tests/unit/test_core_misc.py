@@ -60,7 +60,9 @@ def test_invalid_assets_file_is_a_clear_error(tmp_path: Path) -> None:
     path.write_text("assets:\n  - name: x\n    criticality: extreme\n")
     with pytest.raises(SpektriError, match="invalid"):
         load_assets(path)
-    assert load_assets(tmp_path / "missing.yaml").assets == []
+    assert load_assets(None).assets == []
+    with pytest.raises(SpektriError, match="cannot read"):
+        load_assets(tmp_path / "missing.yaml")  # a mistyped --assets path is not ignored
 
 
 def test_safe_reader_never_returns_private_key_material(tmp_path: Path) -> None:
