@@ -16,14 +16,14 @@ x-nginx-alpine: &nginx-alpine   # Alpine 3.22: nginx linked against OpenSSL 3.5 
     dockerfile_inline: |
       FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
       RUN apk add --no-cache nginx gettext-envsubst && mkdir -p /run/nginx
-      COPY nginx/site.conf.template /etc/nginx/site.conf.template
-      CMD envsubst '$$CHAIN $$KEY $$PROTOCOLS $$GROUPS $$CIPHERS' < /etc/nginx/site.conf.template \
-          > /etc/nginx/http.d/default.conf && exec nginx -g 'daemon off;'
+      COPY nginx/site.conf.template nginx/start.sh /etc/nginx/
+      CMD ["sh", "/etc/nginx/start.sh", "/etc/nginx/http.d/default.conf"]
   volumes: [pki:/pki:ro]
   depends_on: {pki: {condition: service_completed_successfully}}
   read_only: false
   cap_drop: [ALL]
-  cap_add: [CHOWN, SETUID, SETGID, NET_BIND_SERVICE]
+  # DAC_OVERRIDE: the root master process opens logs in nginx-owned directories.
+  cap_add: [CHOWN, DAC_OVERRIDE, SETUID, SETGID, NET_BIND_SERVICE]
 
 x-env: &tls-defaults
   CHAIN: /pki/server-chain.pem
@@ -33,10 +33,15 @@ x-env: &tls-defaults
   CIPHERS: HIGH:!aNULL
 
 services:
-  pki:
-    image: alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
-    command: sh -c "apk add --no-cache openssl >/dev/null && sh /make-pki.sh"
-    volumes: [pki:/pki, ./pki/make-pki.sh:/make-pki.sh:ro]
+  pki:                  # builds the test PKI once; no network when it runs
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+        RUN apk add --no-cache openssl
+        COPY pki/make-pki.sh /make-pki.sh
+        CMD ["sh", "/make-pki.sh"]
+    volumes: [pki:/pki]
     network_mode: none
 
   hybrid:               # OpenSSL 3.5, prefers X25519MLKEM768
@@ -51,9 +56,8 @@ services:
         FROM debian:12-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
         RUN apt-get update && apt-get install -y --no-install-recommends nginx gettext-base \
             && rm -rf /var/lib/apt/lists/* && rm -f /etc/nginx/sites-enabled/default
-        COPY nginx/site.conf.template /etc/nginx/site.conf.template
-        CMD envsubst '$$CHAIN $$KEY $$PROTOCOLS $$GROUPS $$CIPHERS' < /etc/nginx/site.conf.template \
-            > /etc/nginx/conf.d/lab.conf && exec nginx -g 'daemon off;'
+        COPY nginx/site.conf.template nginx/start.sh /etc/nginx/
+        CMD ["sh", "/etc/nginx/start.sh", "/etc/nginx/conf.d/lab.conf"]
     volumes: [pki:/pki:ro]
     depends_on: {pki: {condition: service_completed_successfully}}
     environment: {<<: *tls-defaults, GROUPS: "X25519:prime256v1"}
@@ -105,13 +109,12 @@ services:
         CMD ["/usr/sbin/sshd", "-D", "-e"]
     networks: {lab: {ipv4_address: 172.30.0.21}}
 
-  dropbear-old:         # Debian 11 Dropbear 2020.81
+  dropbear-old:         # Alpine 3.13 (end of life, kept for its package): Dropbear 2020.81
     build:
       context: .
       dockerfile_inline: |
-        FROM debian:11-slim@sha256:e5b6442dd2e9684cf5e87d8338b5968f3b348636fc0be6d7850a381e3731a2bd
-        RUN apt-get update && apt-get install -y --no-install-recommends dropbear-bin \
-            && rm -rf /var/lib/apt/lists/* && mkdir -p /etc/dropbear
+        FROM alpine:3.13@sha256:469b6e04ee185740477efa44ed5bdd64a07bbdd6c7e5f5d169e540889597b911
+        RUN apk add --no-cache dropbear && mkdir -p /etc/dropbear
         CMD ["dropbear", "-F", "-E", "-R", "-p", "22"]
     networks: {lab: {ipv4_address: 172.30.0.22}}
 

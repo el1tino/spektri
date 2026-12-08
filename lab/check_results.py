@@ -27,6 +27,7 @@ class Expect:
     groups_all_pq: bool = False  # every group found is an ML-KEM hybrid
     groups_include: frozenset[str] = frozenset()
     certificates: bool = False  # the chain was read
+    software: str | None = None  # the SSH banner's software starts with this
     priority: dict[str, str] = field(default_factory=dict)  # rule -> expected priority
 
 
@@ -67,13 +68,17 @@ EXPECTED: dict[str, Expect] = {
         "OpenSSH 9.6",
         open=_rules("SPK-SSH-KEX-001", "SPK-LIB-OPENSSH-001"),
         negotiated="curve25519-sha256",
+        software="OpenSSH_9.6",
     ),
     "172.30.0.21:22": Expect(
         "OpenSSH 10.x",
         only=_rules("SPK-SSH-HOSTKEY-001"),
         negotiated="mlkem768x25519-sha256",
+        software="OpenSSH_10.",
     ),
-    "172.30.0.22:22": Expect("Dropbear 2020.81", open=_rules("SPK-SSH-KEX-001")),
+    "172.30.0.22:22": Expect(
+        "Dropbear 2020.81", open=_rules("SPK-SSH-KEX-001"), software="dropbear_2020.81"
+    ),
     "172.30.0.30:25": Expect("Postfix, STARTTLS", certificates=True),
 }
 
@@ -116,6 +121,8 @@ def check(report: dict[str, Any]) -> list[str]:
             here.append(f"classical group accepted: {sorted(groups)}")
         if want.certificates and not inv.get("certificates"):
             here.append("no certificate chain read")
+        if want.software and not str(inv.get("software") or "").startswith(want.software):
+            here.append(f"software {inv.get('software')!r}, expected {want.software}*")
 
         status = "ok  " if not here else "FAIL"
         found = ", ".join(sorted(rules)) or "no findings"
