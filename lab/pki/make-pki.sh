@@ -3,7 +3,7 @@
 #   p256/   root (P-384) -> intermediate with a P-256 key -> leaf      (Chrome distrust case)
 #   p384/   root (P-384) -> intermediate with a P-384 key -> leaf      (the alternative)
 #   rsa1024/ self-contained chain with an RSA-1024 leaf                (classically weak)
-#   sha1/   leaf signed with SHA-1                                     (legacy signature hash)
+#   sha1/   leaf signed by the root with SHA-1                         (legacy signature hash)
 set -eu
 OUT=/pki
 [ -f "$OUT/.done" ] && exit 0
@@ -44,8 +44,12 @@ cp p384/leaf.key server.key
 mkdir -p rsa1024 sha1
 openssl req -x509 -newkey rsa:1024 -nodes -days 365 -subj "/CN=rsa1024.lab" \
   -keyout rsa1024/leaf.key -out rsa1024/chain.pem -addext "subjectAltName=DNS:rsa1024.lab"
-openssl req -x509 -newkey rsa:2048 -nodes -days 365 -sha1 -subj "/CN=sha1.lab" \
-  -keyout sha1/leaf.key -out sha1/chain.pem -addext "subjectAltName=DNS:sha1.lab"
+# Issued by the root, not self-signed: clients never check a self-signature, so Spektri
+# ignores the hash on one, and a self-signed SHA-1 certificate would prove nothing.
+openssl req -newkey rsa:2048 -nodes -subj "/CN=sha1.lab" -keyout sha1/leaf.key -out sha1/leaf.csr
+ext sha1/leaf.ext "DNS:sha1.lab"
+openssl x509 -req -in sha1/leaf.csr -CA root.pem -CAkey root.key -CAcreateserial -days 365 \
+  -sha1 -extfile sha1/leaf.ext -out sha1/chain.pem
 
 chmod -R go-rwx "$OUT"
 chmod -R a+rX "$OUT"   # nginx workers read the (test-only) keys

@@ -43,8 +43,8 @@ covered without Docker by `tests/integration/`, which runs on every commit.
 | 172.30.0.13 | P-256 intermediate CA | SPK-PKI-001, P1 (hard deadline 15 March 2027) |
 | 172.30.0.14 | P-384 intermediate CA | no SPK-PKI-001 |
 | 172.30.0.15 | RSA-1024 leaf, TLS 1.0/1.1 | SPK-PKI-004 and SPK-TLS-VER-001 |
-| 172.30.0.16 | SHA-1 signed leaf | SPK-PKI-003 |
-| 172.30.0.20 | OpenSSH 9.6 | curve25519-sha256 negotiated; SPK-SSH-KEX-001, SPK-LIB-OPENSSH-001 |
+| 172.30.0.16 | leaf signed by the lab root with SHA-1 | SPK-PKI-003 |
+| 172.30.0.20 | OpenSSH 9.6 | sntrup761x25519-sha512@openssh.com negotiated (the transitional hybrid); SPK-SSH-KEX-002, SPK-LIB-OPENSSH-001 |
 | 172.30.0.21 | OpenSSH 10.x | mlkem768x25519-sha256 negotiated; host-key findings only |
 | 172.30.0.22 | Dropbear 2020.81 (Alpine 3.13) | classical key exchange; SPK-SSH-KEX-001 |
 | 172.30.0.30 | Postfix, STARTTLS on 25 | key exchange and chain read after STARTTLS |

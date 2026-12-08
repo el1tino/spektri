@@ -66,8 +66,9 @@ EXPECTED: dict[str, Expect] = {
     "172.30.0.16:443": Expect("SHA-1 signed leaf", open=_rules("SPK-PKI-003")),
     "172.30.0.20:22": Expect(
         "OpenSSH 9.6",
-        open=_rules("SPK-SSH-KEX-001", "SPK-LIB-OPENSSH-001"),
-        negotiated="curve25519-sha256",
+        open=_rules("SPK-SSH-KEX-002", "SPK-LIB-OPENSSH-001"),
+        absent=_rules("SPK-SSH-KEX-001"),
+        negotiated="sntrup761x25519-sha512@openssh.com",
         software="OpenSSH_9.6",
     ),
     "172.30.0.21:22": Expect(
