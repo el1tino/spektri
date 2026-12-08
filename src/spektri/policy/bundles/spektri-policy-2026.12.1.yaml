@@ -1,0 +1,1314 @@
+# Spektri algorithm policy. Licensed CC BY 4.0.
+# Every algorithm judgement lives here, not in code. A change to this file changes
+# findings without a code change. Bundles are accepted only with both signatures
+# (Ed25519/minisign and ML-DSA-65) from the pinned keys.
+schema_version: 1
+policy_version: "2026.12.1"
+title: "Spektri policy 2026.12.1 — initial rule set"
+license: CC-BY-4.0
+issued_at: 2026-12-08T00:00:00Z
+expires_at: 2027-04-07T00:00:00Z
+
+changelog:
+  - version: "2026.12.1"
+    date: 2026-12-08
+    changes:
+      - "Initial rule set: standards baseline as of 8 December 2026."
+      - "ECDSA/ECDH P-256 marked deprecated and placed on the AI-advisory watchlist."
+      - "Chrome/Edge P-256 CA distrust (15 March 2027) encoded as a hard deadline."
+      - "RFC 10024 hybrid groups approved; Kyber draft code points deprecated."
+
+sources:
+  - {id: nist-fips-203, title: "FIPS 203: Module-Lattice-Based Key-Encapsulation Mechanism Standard", url: "https://csrc.nist.gov/pubs/fips/203/final", published: 2024-08-13}
+  - {id: nist-fips-204, title: "FIPS 204: Module-Lattice-Based Digital Signature Standard", url: "https://csrc.nist.gov/pubs/fips/204/final", published: 2024-08-13}
+  - {id: nist-fips-205, title: "FIPS 205: Stateless Hash-Based Digital Signature Standard", url: "https://csrc.nist.gov/pubs/fips/205/final", published: 2024-08-13}
+  - {id: nist-ir-8547, title: "NIST IR 8547 (final): Transition to Post-Quantum Cryptography Standards", published: 2026-10-27}
+  - {id: nist-hqc, title: "NIST selects HQC as backup KEM", published: 2025-03-11}
+  - {id: nist-sp-800-131a, title: "NIST SP 800-131A: Transitioning the Use of Cryptographic Algorithms and Key Lengths"}
+  - {id: rfc8446, title: "RFC 8446: TLS 1.3", url: "https://www.rfc-editor.org/rfc/rfc8446"}
+  - {id: rfc8996, title: "RFC 8996: Deprecating TLS 1.0 and TLS 1.1", url: "https://www.rfc-editor.org/rfc/rfc8996"}
+  - {id: rfc10024, title: "RFC 10024: Hybrid ML-KEM key agreement for TLS 1.3", url: "https://www.rfc-editor.org/rfc/rfc10024", published: 2026-08-01}
+  - {id: cnsa-2, title: "NSA CNSA 2.0 algorithm suite"}
+  - {id: nsa-pp-26-4956, title: "NSA advisory PP-26-4956 v1.0: accelerate post-quantum migration", published: 2026-12-02}
+  - {id: ai-disclosure-2026-12, title: "Anthropic and OpenAI confirm AI-found weaknesses in deployed cryptography (eight major technology companies' statement)", published: 2026-12-05}
+  - {id: lattice-papers-2026-11, title: "Galactic quasi-polynomial quantum algorithms for integral and module lattices; CIRG cost assessment", published: 2026-11-30}
+  - {id: chrome-p256-2026-12, title: "Chrome Security: intent to distrust ECDSA P-256 CA keys from 15 March 2027", published: 2026-12-03}
+  - {id: microsoft-p256-2026-12, title: "Microsoft: Edge and Windows P-256 CA distrust dates", published: 2026-12-04}
+  - {id: ctlogs-2026-11, title: "ctlogs.dev: share of new TLS certificates signed by P-256 CAs (27.5%, November 2026)"}
+  - {id: eu-roadmap-2025, title: "EU Coordinated Implementation Roadmap for the transition to PQC", published: 2025-06-23}
+  - {id: fi-crypto-wg, title: "Finnish national cryptography working group: PQC policy and national evaluation criteria"}
+  - {id: traficom, title: "Traficom NCSC-FI: hybrid mode requirement for post-quantum key establishment"}
+  - {id: eo-14412, title: "Executive Order 14412 and OMB M-26-15: federal PQC deadlines", published: 2026-06-22}
+  - {id: uk-ncsc, title: "UK NCSC: timelines for migration to post-quantum cryptography"}
+  - {id: openssh-releases, title: "OpenSSH release notes (9.9, 10.0, 10.1, 10.6)", url: "https://www.openssh.com/releasenotes.html"}
+  - {id: openssl-3-5, title: "OpenSSL 3.5.0 release (X25519MLKEM768 by default)", published: 2025-04-08}
+  - {id: go-1-24, title: "Go 1.24 release notes (hybrid key exchange on by default)", url: "https://go.dev/doc/go1.24"}
+  - {id: nis2, title: "Directive (EU) 2022/2555 (NIS2)", url: "https://eur-lex.europa.eu/eli/dir/2022/2555/oj"}
+  - {id: cir-2024-2690, title: "Implementing Regulation (EU) 2024/2690", url: "https://eur-lex.europa.eu/eli/reg_impl/2024/2690/oj"}
+  - {id: dora, title: "Regulation (EU) 2022/2554 (DORA)", url: "https://eur-lex.europa.eu/eli/reg/2022/2554/oj"}
+  - {id: dora-rts-2024-1774, title: "Delegated Regulation (EU) 2024/1774 (DORA RTS on ICT risk management)", url: "https://eur-lex.europa.eu/eli/reg_del/2024/1774/oj"}
+  - {id: cra, title: "Regulation (EU) 2024/2847 (Cyber Resilience Act)", url: "https://eur-lex.europa.eu/eli/reg/2024/2847/oj"}
+  - {id: gdpr, title: "Regulation (EU) 2016/679 (GDPR)", url: "https://eur-lex.europa.eu/eli/reg/2016/679/oj"}
+
+profiles:
+  - id: eu-baseline
+    default: true
+    title: "EU baseline"
+    description: "EU roadmap: inventories by end-2026, high-risk systems migrated by end-2030, the rest by 2035. NIST IR 8547 dates as defaults."
+    regulations: [nis2, dora, cra, gdpr]
+  - id: nis2
+    title: "NIS2 / CIR 2024/2690 Annex 9"
+    description: "Maps findings to NIS2 Art. 21(2)(h) and the cryptography section of CIR 2024/2690."
+    regulations: [nis2]
+  - id: dora
+    title: "DORA / RTS 2024/1774"
+    description: "Maps findings to DORA Art. 8 and RTS Arts. 6-7, including the certificate register."
+    regulations: [dora]
+  - id: fi-traficom
+    title: "Finland (Traficom)"
+    description: "Hybrid mode required: pure ML-KEM key establishment counts as transitional. High-risk key establishment quantum-safe by 2030, all public-key methods by 2035."
+    status_overrides: {mlkem768: transitional, mlkem1024: transitional}
+  - id: cnsa2
+    title: "CNSA 2.0"
+    description: "ML-KEM-1024, ML-DSA-87, AES-256 and SHA-384 or stronger. New National Security Systems must support CNSA 2.0 from 2027; legacy phased out by 2030."
+    status_overrides:
+      x25519mlkem768: transitional
+      secp256r1mlkem768: transitional
+      mlkem768: transitional
+      mldsa44: transitional
+      mldsa65: transitional
+      aes-128: transitional
+      sha256: transitional
+      tls13-aes-128-gcm: transitional
+  - id: uk-ncsc
+    title: "UK NCSC"
+    description: "Discovery and plan by 2028, highest-priority migrations by 1 January 2031, complete by 2035."
+  - id: us-federal
+    title: "US federal (EO 14412, OMB M-26-15)"
+    description: "High-value assets: PQC key establishment by 31 December 2030, signatures by 31 December 2031."
+  - id: precautionary-2026-12
+    title: "Precautionary (December 2026)"
+    description: "Off by default. Raises V for all RSA/ECC to 0.9 and sets the threat year to 2029, in line with Cloudflare's advice to assume RSA and elliptic-curve cryptography are affected. A precaution, not evidence of a break."
+    planning_threat_year: 2029
+    min_vulnerability_quantum_vulnerable: 0.9
+    precautionary: true
+
+deadlines:
+  - id: disallowed-now
+    date: 2026-12-08
+    title: "Already broken or disallowed: replace now"
+    source: nist-sp-800-131a
+    selectors: {status: [broken, disallowed]}
+  - id: chrome-p256-ca-distrust
+    date: 2027-03-15
+    title: "Chrome and Edge stop trusting ECDSA P-256 CA keys"
+    source: chrome-p256-2026-12
+    hard: true
+  - id: nist-ir-8547-deprecated
+    date: 2030-01-01
+    title: "NIST IR 8547: RSA, ECDSA, EdDSA, DH, ECDH and MQV deprecated from 2030"
+    source: nist-ir-8547
+    selectors: {quantum_vulnerable: true}
+  - id: nist-ir-8547-disallowed
+    date: 2035-01-01
+    title: "NIST IR 8547: quantum-vulnerable public-key algorithms disallowed"
+    source: nist-ir-8547
+    selectors: {quantum_vulnerable: true}
+  - id: eu-roadmap-high-risk
+    date: 2030-12-31
+    title: "EU roadmap: high-risk systems migrated"
+    source: eu-roadmap-2025
+    profiles: [eu-baseline, nis2, dora]
+    selectors: {quantum_vulnerable: true}
+  - id: eu-roadmap-complete
+    date: 2035-12-31
+    title: "EU roadmap: all systems migrated"
+    source: eu-roadmap-2025
+    profiles: [eu-baseline, nis2, dora]
+    selectors: {quantum_vulnerable: true}
+  - id: cnsa2-new-systems
+    date: 2027-01-01
+    title: "CNSA 2.0: new National Security Systems must support CNSA 2.0"
+    source: cnsa-2
+    profiles: [cnsa2]
+    selectors: {quantum_vulnerable: true}
+  - id: cnsa2-legacy-phaseout
+    date: 2030-12-31
+    title: "CNSA 2.0: legacy algorithms phased out"
+    source: cnsa-2
+    profiles: [cnsa2]
+    selectors: {quantum_vulnerable: true}
+  - id: us-federal-key-establishment
+    date: 2030-12-31
+    title: "US federal: PQC key establishment for high-value assets"
+    source: eo-14412
+    profiles: [us-federal]
+    selectors: {quantum_vulnerable: true, use: [key-establishment, protocol]}
+  - id: us-federal-signatures
+    date: 2031-12-31
+    title: "US federal: PQC signatures for high-value assets"
+    source: eo-14412
+    profiles: [us-federal]
+    selectors: {quantum_vulnerable: true, use: [signature]}
+  - id: uk-ncsc-priority
+    date: 2031-01-01
+    title: "UK NCSC: highest-priority migrations complete"
+    source: uk-ncsc
+    profiles: [uk-ncsc]
+    selectors: {quantum_vulnerable: true}
+  - id: fi-high-risk
+    date: 2030-12-31
+    title: "Finland: high-risk key establishment and software-update authentication quantum-safe"
+    source: fi-crypto-wg
+    profiles: [fi-traficom]
+    selectors: {quantum_vulnerable: true, use: [key-establishment, protocol]}
+  - id: fi-all
+    date: 2035-12-31
+    title: "Finland: all public-key methods quantum-safe"
+    source: fi-crypto-wg
+    profiles: [fi-traficom]
+    selectors: {quantum_vulnerable: true}
+
+algorithms:
+  # --- Post-quantum and hybrid key establishment ------------------------------------
+  - id: x25519mlkem768
+    name: X25519MLKEM768
+    family: ML-KEM+ECDH
+    primitive: kem
+    parameter_set: "768"
+    quantum_vulnerable: false
+    status: approved-hybrid
+    nist_quantum_security_level: 3
+    hybrid_components: [mlkem768, x25519]
+    aliases: [X25519MLKEM768, "0x11ec", mlkem768x25519-sha256]
+    rationale: "RFC 10024 hybrid; OpenSSH 10 default; satisfies the EU and Traficom hybrid rule."
+    sources: [rfc10024, openssh-releases, traficom]
+  - id: secp256r1mlkem768
+    name: SecP256r1MLKEM768
+    family: ML-KEM+ECDH
+    primitive: kem
+    parameter_set: "768"
+    quantum_vulnerable: false
+    status: approved-hybrid
+    nist_quantum_security_level: 3
+    hybrid_components: [mlkem768, ec-p256]
+    aliases: [SecP256r1MLKEM768, "0x11eb"]
+    rationale: "RFC 10024 hybrid. P-256 is acceptable as the classical half of a hybrid."
+    sources: [rfc10024]
+  - id: secp384r1mlkem1024
+    name: SecP384r1MLKEM1024
+    family: ML-KEM+ECDH
+    primitive: kem
+    parameter_set: "1024"
+    quantum_vulnerable: false
+    status: approved-hybrid
+    nist_quantum_security_level: 5
+    hybrid_components: [mlkem1024, ec-p384]
+    aliases: [SecP384r1MLKEM1024, "0x11ed"]
+    rationale: "RFC 10024 hybrid at the highest ML-KEM parameter set."
+    sources: [rfc10024]
+  - id: mlkem512
+    name: ML-KEM-512
+    family: ML-KEM
+    primitive: kem
+    parameter_set: "512"
+    quantum_vulnerable: false
+    status: transitional
+    nist_quantum_security_level: 1
+    aliases: [MLKEM512, ML-KEM-512, "0x0200", id-alg-ml-kem-512, 2.16.840.1.101.3.4.4.1]
+    replacement: x25519mlkem768
+    rationale: "Smallest margin. The cost of the November 2026 lattice attack depends on module rank, so prefer 768 or 1024."
+    sources: [nist-fips-203, lattice-papers-2026-11]
+  - id: mlkem768
+    name: ML-KEM-768
+    family: ML-KEM
+    primitive: kem
+    parameter_set: "768"
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 3
+    aliases: [MLKEM768, ML-KEM-768, "0x0201", id-alg-ml-kem-768, 2.16.840.1.101.3.4.4.2]
+    rationale: "FIPS 203. Hybrid preferred in the EU and Finland; CNSA 2.0 requires 1024."
+    sources: [nist-fips-203, traficom, cnsa-2]
+  - id: mlkem1024
+    name: ML-KEM-1024
+    family: ML-KEM
+    primitive: kem
+    parameter_set: "1024"
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 5
+    aliases: [MLKEM1024, ML-KEM-1024, "0x0202", id-alg-ml-kem-1024, 2.16.840.1.101.3.4.4.3]
+    rationale: "FIPS 203 at the highest parameter set; the CNSA 2.0 KEM."
+    sources: [nist-fips-203, cnsa-2]
+  - id: kyber-draft
+    name: Kyber draft hybrids
+    family: Kyber
+    primitive: kem
+    parameter_set: "768"
+    quantum_vulnerable: false
+    status: deprecated
+    nist_quantum_security_level: 3
+    aliases: [X25519Kyber768Draft00, SecP256r1Kyber768Draft00, "0x6399", "0x639a", X25519Kyber512Draft00, "0xfe30"]
+    replacement: x25519mlkem768
+    rationale: "Pre-standard code points; replace with X25519MLKEM768."
+    sources: [rfc10024]
+  - id: sntrup761x25519
+    name: sntrup761x25519-sha512
+    family: NTRU Prime+ECDH
+    primitive: kem
+    parameter_set: "761"
+    quantum_vulnerable: false
+    status: transitional
+    nist_quantum_security_level: 2
+    hybrid_components: [sntrup761, x25519]
+    aliases: [sntrup761x25519-sha512, sntrup761x25519-sha512@openssh.com]
+    replacement: x25519mlkem768
+    rationale: "Post-quantum hybrid, but not NIST-standardised. Prefer mlkem768x25519-sha256."
+    sources: [openssh-releases]
+
+  # --- Classical key establishment -----------------------------------------------
+  - id: x25519
+    name: X25519
+    family: ECDH
+    primitive: key-agree
+    parameter_set: "255"
+    quantum_vulnerable: true
+    status: deprecated
+    nist_quantum_security_level: 0
+    watch: [nsa-pp-26-4956]
+    aliases: [x25519, "0x001d", curve25519-sha256, curve25519-sha256@libssh.org, 1.3.101.110]
+    replacement: x25519mlkem768
+    rationale: "Quantum-vulnerable when used alone; on the NSA inventory list. Fine as the classical half of X25519MLKEM768."
+    sources: [nist-ir-8547, nsa-pp-26-4956]
+  - id: x448
+    name: X448
+    family: ECDH
+    primitive: key-agree
+    parameter_set: "448"
+    quantum_vulnerable: true
+    status: deprecated
+    nist_quantum_security_level: 0
+    watch: [nsa-pp-26-4956]
+    aliases: [x448, "0x001e", curve448-sha512, 1.3.101.111]
+    replacement: x25519mlkem768
+    rationale: "Quantum-vulnerable when used alone; on the NSA inventory list."
+    sources: [nist-ir-8547, nsa-pp-26-4956]
+  - id: ec-p256
+    name: P-256
+    family: EC
+    primitive: key-agree
+    parameter_set: secp256r1
+    quantum_vulnerable: true
+    status: deprecated
+    nist_quantum_security_level: 0
+    advisories: [ai-2026-12]
+    watch: [nsa-pp-26-4956]
+    aliases: [secp256r1, prime256v1, P-256, nistp256, "0x0017", ecdh-sha2-nistp256, ecdsa-sha2-nistp256, ecdsa-sha2-nistp256-cert-v01@openssh.com, sk-ecdsa-sha2-nistp256@openssh.com, sk-ecdsa-sha2-nistp256-cert-v01@openssh.com, 1.2.840.10045.3.1.7, ecdsa_secp256r1_sha256]
+    replacement: x25519mlkem768
+    rationale: "NSA flags curves other than P-384/P-521; Chrome and Edge distrust P-256 CA keys from 15 March 2027. On the AI-advisory watchlist: advisory only, no algorithm has been named."
+    sources: [nsa-pp-26-4956, chrome-p256-2026-12, ai-disclosure-2026-12]
+  - id: ec-p384
+    name: P-384
+    family: EC
+    primitive: key-agree
+    parameter_set: secp384r1
+    quantum_vulnerable: true
+    status: deprecated
+    nist_quantum_security_level: 0
+    aliases: [secp384r1, P-384, nistp384, "0x0018", ecdh-sha2-nistp384, ecdsa-sha2-nistp384, ecdsa-sha2-nistp384-cert-v01@openssh.com, 1.3.132.0.34, ecdsa_secp384r1_sha384]
+    replacement: secp384r1mlkem1024
+    rationale: "Deprecated from 2030 like all ECC. Fine as the classical half of a hybrid; NSA's base size for CA roots."
+    sources: [nist-ir-8547, nsa-pp-26-4956]
+  - id: ec-p521
+    name: P-521
+    family: EC
+    primitive: key-agree
+    parameter_set: secp521r1
+    quantum_vulnerable: true
+    status: deprecated
+    nist_quantum_security_level: 0
+    aliases: [secp521r1, P-521, nistp521, "0x0019", ecdh-sha2-nistp521, ecdsa-sha2-nistp521, ecdsa-sha2-nistp521-cert-v01@openssh.com, 1.3.132.0.35, ecdsa_secp521r1_sha512]
+    replacement: secp384r1mlkem1024
+    rationale: "Deprecated from 2030 like all ECC."
+    sources: [nist-ir-8547]
+  - id: ec-p224
+    name: P-224
+    family: EC
+    primitive: key-agree
+    parameter_set: secp224r1
+    quantum_vulnerable: true
+    status: deprecated
+    nist_quantum_security_level: 0
+    watch: [nsa-pp-26-4956]
+    aliases: [secp224r1, P-224, "0x0015", 1.3.132.0.33]
+    replacement: x25519mlkem768
+    rationale: "112-bit classical security; on the NSA inventory list."
+    sources: [nist-ir-8547, nsa-pp-26-4956]
+  - id: ec-secp256k1
+    name: secp256k1
+    family: EC
+    primitive: key-agree
+    parameter_set: secp256k1
+    quantum_vulnerable: true
+    status: deprecated
+    nist_quantum_security_level: 0
+    watch: [nsa-pp-26-4956]
+    aliases: [secp256k1, "0x0016", 1.3.132.0.10]
+    rationale: "Curve outside NSA's list; quantum-vulnerable."
+    sources: [nsa-pp-26-4956]
+  - id: ec-brainpool
+    name: Brainpool curves
+    family: EC
+    primitive: key-agree
+    quantum_vulnerable: true
+    status: deprecated
+    nist_quantum_security_level: 0
+    watch: [nsa-pp-26-4956]
+    aliases: [brainpoolP256r1, brainpoolP384r1, brainpoolP512r1, brainpoolP256r1tls13, brainpoolP384r1tls13, brainpoolP512r1tls13, "0x001a", "0x001b", "0x001c", "0x001f", "0x0020", "0x0021"]
+    rationale: "Curves outside NSA's list; quantum-vulnerable."
+    sources: [nsa-pp-26-4956]
+  - id: ec-weak
+    name: Elliptic curves below 224 bits
+    family: EC
+    primitive: key-agree
+    quantum_vulnerable: true
+    status: broken
+    nist_quantum_security_level: 0
+    aliases: [secp192r1, prime192v1, "0x0013", secp160r1, secp160r2, secp160k1, secp128r1, secp112r1, sect163k1, sect163r1, sect163r2]
+    rationale: "Classically weak (EC below 224 bits)."
+    sources: [nist-sp-800-131a]
+  - id: dh-2048
+    name: Finite-field DH 2048
+    family: DH
+    primitive: key-agree
+    parameter_set: "2048"
+    quantum_vulnerable: true
+    status: deprecated
+    nist_quantum_security_level: 0
+    aliases: [ffdhe2048, "0x0100", diffie-hellman-group14-sha256, diffie-hellman-group14-sha1, modp2048, ike-group-14]
+    replacement: x25519mlkem768
+    rationale: "Deprecated from 2030 like all finite-field DH."
+    sources: [nist-ir-8547]
+  - id: dh-large
+    name: Finite-field DH 3072+
+    family: DH
+    primitive: key-agree
+    quantum_vulnerable: true
+    status: deprecated
+    nist_quantum_security_level: 0
+    aliases: [ffdhe3072, ffdhe4096, ffdhe6144, ffdhe8192, "0x0101", "0x0102", "0x0103", "0x0104", diffie-hellman-group15-sha512, diffie-hellman-group16-sha512, diffie-hellman-group17-sha512, diffie-hellman-group18-sha512, modp3072, modp4096, modp6144, modp8192, ike-group-15, ike-group-16, ike-group-17, ike-group-18]
+    replacement: x25519mlkem768
+    rationale: "Quantum-vulnerable at all strengths."
+    sources: [nist-ir-8547]
+  - id: dh-gex
+    name: DH group exchange
+    family: DH
+    primitive: key-agree
+    quantum_vulnerable: true
+    status: deprecated
+    nist_quantum_security_level: 0
+    aliases: [diffie-hellman-group-exchange-sha256]
+    replacement: x25519mlkem768
+    rationale: "Quantum-vulnerable; group size chosen by the server."
+    sources: [nist-ir-8547]
+  - id: dh-weak
+    name: Finite-field DH below 2048 bits
+    family: DH
+    primitive: key-agree
+    quantum_vulnerable: true
+    status: broken
+    nist_quantum_security_level: 0
+    aliases: [diffie-hellman-group1-sha1, diffie-hellman-group-exchange-sha1, modp768, modp1024, modp1536, ike-group-1, ike-group-2, ike-group-5]
+    rationale: "Classically weak (DH below 2048 bits or SHA-1 group exchange)."
+    sources: [nist-sp-800-131a]
+  - id: dh-ike-22-24
+    name: DH groups with small subgroups (IKE 22-24)
+    family: DH
+    primitive: key-agree
+    quantum_vulnerable: true
+    status: disallowed
+    nist_quantum_security_level: 0
+    aliases: [ike-group-22, ike-group-23, ike-group-24, modp1024s160, modp2048s224, modp2048s256]
+    rationale: "Deprecated DH groups named by the NSA advisory."
+    sources: [nsa-pp-26-4956]
+
+  # --- Signatures and public keys -------------------------------------------------
+  - id: rsa-weak
+    name: RSA below 2048 bits
+    family: RSA
+    primitive: signature
+    quantum_vulnerable: true
+    status: broken
+    nist_quantum_security_level: 0
+    key_size: {max: 2047}
+    aliases: [rsa, rsaEncryption, 1.2.840.113549.1.1.1, rsassa-pss, 1.2.840.113549.1.1.10]
+    replacement: mldsa65
+    rationale: "Classically weak."
+    sources: [nist-sp-800-131a]
+  - id: rsa
+    name: RSA
+    family: RSA
+    primitive: signature
+    quantum_vulnerable: true
+    status: deprecated
+    nist_quantum_security_level: 0
+    aliases: [rsa, rsaEncryption, 1.2.840.113549.1.1.1, rsassa-pss, 1.2.840.113549.1.1.10, rsa-sha2-256, rsa-sha2-512, rsa-sha2-256-cert-v01@openssh.com, rsa-sha2-512-cert-v01@openssh.com, rsa_pss_rsae_sha256, rsa_pkcs1_sha256]
+    replacement: mldsa65
+    rationale: "Deprecated from 2030, disallowed from 2035 at all key sizes (IR 8547). EU: no stand-alone high-risk use after 2030. NSA: CA roots RSA-3072 in the meantime."
+    sources: [nist-ir-8547, eu-roadmap-2025, nsa-pp-26-4956]
+  - id: ssh-rsa-sha1
+    name: ssh-rsa (RSA with SHA-1)
+    family: RSA
+    primitive: signature
+    quantum_vulnerable: true
+    status: broken
+    nist_quantum_security_level: 0
+    aliases: [ssh-rsa, ssh-rsa-cert-v01@openssh.com]
+    replacement: mldsa65
+    rationale: "SHA-1 signatures are classically broken; OpenSSH disabled ssh-rsa by default in 8.8."
+    sources: [openssh-releases, nist-sp-800-131a]
+  - id: dsa
+    name: DSA
+    family: DSA
+    primitive: signature
+    quantum_vulnerable: true
+    status: broken
+    nist_quantum_security_level: 0
+    aliases: [dsa, ssh-dss, ssh-dss-cert-v01@openssh.com, dsaEncryption, 1.2.840.10040.4.1]
+    replacement: mldsa65
+    rationale: "Classically weak; NSA flags DSA."
+    sources: [nsa-pp-26-4956, nist-sp-800-131a]
+  - id: ed25519
+    name: Ed25519
+    family: EdDSA
+    primitive: signature
+    quantum_vulnerable: true
+    status: deprecated
+    nist_quantum_security_level: 0
+    watch: [nsa-pp-26-4956]
+    aliases: [ed25519, ssh-ed25519, ssh-ed25519-cert-v01@openssh.com, sk-ssh-ed25519@openssh.com, sk-ssh-ed25519-cert-v01@openssh.com, 1.3.101.112]
+    replacement: mldsa65
+    rationale: "Quantum-vulnerable; EdDSA is on the NSA inventory list."
+    sources: [nist-ir-8547, nsa-pp-26-4956]
+  - id: ed448
+    name: Ed448
+    family: EdDSA
+    primitive: signature
+    quantum_vulnerable: true
+    status: deprecated
+    nist_quantum_security_level: 0
+    watch: [nsa-pp-26-4956]
+    aliases: [ed448, ssh-ed448, ssh-ed448-cert-v01@openssh.com, 1.3.101.113]
+    replacement: mldsa87
+    rationale: "Quantum-vulnerable; EdDSA is on the NSA inventory list."
+    sources: [nist-ir-8547, nsa-pp-26-4956]
+  - id: mldsa44
+    name: ML-DSA-44
+    family: ML-DSA
+    primitive: signature
+    parameter_set: "44"
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 2
+    aliases: [ml-dsa-44, mldsa44, id-ml-dsa-44, 2.16.840.1.101.3.4.3.17, "0x0904"]
+    alias_patterns: ["*mldsa44*", "*ml-dsa-44*"]
+    rationale: "FIPS 204. CNSA 2.0 requires ML-DSA-87."
+    sources: [nist-fips-204, cnsa-2]
+  - id: mldsa65
+    name: ML-DSA-65
+    family: ML-DSA
+    primitive: signature
+    parameter_set: "65"
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 3
+    aliases: [ml-dsa-65, mldsa65, id-ml-dsa-65, 2.16.840.1.101.3.4.3.18, "0x0905"]
+    alias_patterns: ["*mldsa65*", "*ml-dsa-65*"]
+    rationale: "FIPS 204. CNSA 2.0 requires ML-DSA-87."
+    sources: [nist-fips-204, cnsa-2]
+  - id: mldsa87
+    name: ML-DSA-87
+    family: ML-DSA
+    primitive: signature
+    parameter_set: "87"
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 5
+    aliases: [ml-dsa-87, mldsa87, id-ml-dsa-87, 2.16.840.1.101.3.4.3.19, "0x0906"]
+    alias_patterns: ["*mldsa87*", "*ml-dsa-87*"]
+    rationale: "FIPS 204; the CNSA 2.0 signature."
+    sources: [nist-fips-204, cnsa-2]
+  - id: slh-dsa
+    name: SLH-DSA
+    family: SLH-DSA
+    primitive: signature
+    parameter_set: varies
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 1
+    alias_patterns: ["slh-dsa*", "id-slh-dsa*", "sphincs*"]
+    rationale: "FIPS 205 stateless hash-based signatures."
+    sources: [nist-fips-205]
+  - id: lms-xmss
+    name: LMS / XMSS
+    family: stateful hash-based
+    primitive: signature
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 3
+    aliases: [lms, hss, xmss, xmssmt]
+    rationale: "Approved for firmware signing (CNSA 2.0). Flag state management: a reused state breaks security."
+    sources: [cnsa-2]
+  - id: fn-dsa
+    name: FN-DSA
+    family: FN-DSA
+    primitive: signature
+    quantum_vulnerable: false
+    status: watch
+    nist_quantum_security_level: 1
+    aliases: [fn-dsa, falcon-512, falcon-1024]
+    alias_patterns: ["*falcon*"]
+    rationale: "FIPS 206 still pending."
+    sources: [nist-ir-8547]
+  - id: hqc
+    name: HQC
+    family: HQC
+    primitive: kem
+    quantum_vulnerable: false
+    status: watch
+    nist_quantum_security_level: 1
+    alias_patterns: ["hqc*"]
+    rationale: "Backup KEM selected 11 March 2025; draft standard pending."
+    sources: [nist-hqc]
+
+  # --- TLS cipher suites (order matters: first matching pattern wins) ---------------
+  - id: tls13-aes-256-gcm
+    name: TLS_AES_256_GCM_SHA384
+    family: AES
+    primitive: ae
+    parameter_set: "256"
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 5
+    aliases: [TLS_AES_256_GCM_SHA384, "0x1302"]
+    rationale: "TLS 1.3 AEAD suite with a 256-bit key."
+    sources: [rfc8446]
+  - id: tls13-chacha20
+    name: TLS_CHACHA20_POLY1305_SHA256
+    family: ChaCha20
+    primitive: ae
+    parameter_set: "256"
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 5
+    aliases: [TLS_CHACHA20_POLY1305_SHA256, "0x1303"]
+    rationale: "TLS 1.3 AEAD suite with a 256-bit key."
+    sources: [rfc8446]
+  - id: tls13-aes-128-gcm
+    name: TLS_AES_128_GCM_SHA256
+    family: AES
+    primitive: ae
+    parameter_set: "128"
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 1
+    aliases: [TLS_AES_128_GCM_SHA256, TLS_AES_128_CCM_SHA256, "0x1301", "0x1304"]
+    rationale: "Approved; AES-256 is preferred and required by CNSA 2.0."
+    sources: [rfc8446, cnsa-2]
+  - id: tls13-aes-128-ccm8
+    name: TLS_AES_128_CCM_8_SHA256
+    family: AES
+    primitive: ae
+    parameter_set: "128"
+    quantum_vulnerable: false
+    status: deprecated
+    nist_quantum_security_level: 1
+    aliases: [TLS_AES_128_CCM_8_SHA256, "0x1305"]
+    rationale: "Short 64-bit authentication tag."
+    sources: [rfc8446]
+  - id: tls-suite-broken
+    name: Broken TLS cipher suites
+    family: TLS legacy
+    primitive: cipher-suite
+    quantum_vulnerable: false
+    status: broken
+    nist_quantum_security_level: 0
+    alias_patterns: ["tls_*_null_*", "tls_*_export_*", "tls_*_anon_*", "tls_*_rc4_*", "tls_*_3des_*", "tls_*_with_des_*", "tls_*_idea_*", "tls_*_md5"]
+    rationale: "3DES, RC4, DES, NULL, EXPORT, anonymous and MD5 suites are classically broken."
+    sources: [nist-sp-800-131a, rfc8996]
+  - id: tls-suite-cbc
+    name: TLS CBC cipher suites
+    family: TLS legacy
+    primitive: cipher-suite
+    quantum_vulnerable: false
+    status: disallowed
+    nist_quantum_security_level: 0
+    alias_patterns: ["tls_*_cbc_*"]
+    rationale: "CBC-mode TLS suites (padding-oracle history)."
+    sources: [nist-sp-800-131a]
+  - id: tls-suite-static-rsa
+    name: TLS static RSA key transport
+    family: RSA
+    primitive: cipher-suite
+    quantum_vulnerable: true
+    status: deprecated
+    nist_quantum_security_level: 0
+    alias_patterns: ["tls_rsa_with_*"]
+    replacement: x25519mlkem768
+    rationale: "No forward secrecy: every recorded session falls with the server key (harvest-now-decrypt-later)."
+    sources: [nist-ir-8547]
+  - id: tls-suite-aead
+    name: TLS 1.2 ECDHE/DHE AEAD suites
+    family: TLS 1.2
+    primitive: cipher-suite
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 1
+    alias_patterns: ["tls_ecdhe_*_gcm_*", "tls_ecdhe_*_chacha20_*", "tls_dhe_*_gcm_*", "tls_dhe_*_chacha20_*", "tls_ecdhe_*_ccm*"]
+    rationale: "Acceptable symmetric protection; the TLS 1.2 key exchange itself is assessed by the protocol rule."
+    sources: [rfc8446]
+
+  # --- Symmetric ciphers (SSH and generic names) ----------------------------------
+  - id: aes-256
+    name: AES-256
+    family: AES
+    primitive: block-cipher
+    parameter_set: "256"
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 5
+    aliases: [aes256-ctr, aes256-gcm@openssh.com, aes-256-gcm, aes-256-ctr, aes-256, aes256]
+    rationale: "Symmetric encryption resists quantum attacks at 256 bits."
+    sources: [cnsa-2]
+  - id: aes-192
+    name: AES-192
+    family: AES
+    primitive: block-cipher
+    parameter_set: "192"
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 3
+    aliases: [aes192-ctr, aes-192-gcm, aes-192]
+    rationale: "Approved."
+    sources: [nist-sp-800-131a]
+  - id: aes-128
+    name: AES-128
+    family: AES
+    primitive: block-cipher
+    parameter_set: "128"
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 1
+    aliases: [aes128-ctr, aes128-gcm@openssh.com, aes-128-gcm, aes-128-ctr, aes-128, aes128]
+    replacement: aes-256
+    rationale: "Approved with a note: AES-256 preferred and required by CNSA 2.0."
+    sources: [cnsa-2]
+  - id: chacha20-poly1305
+    name: ChaCha20-Poly1305
+    family: ChaCha20
+    primitive: ae
+    parameter_set: "256"
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 5
+    aliases: [chacha20-poly1305@openssh.com, chacha20-poly1305]
+    rationale: "256-bit AEAD."
+    sources: [openssh-releases]
+  - id: ssh-cbc
+    name: AES-CBC (SSH)
+    family: AES
+    primitive: block-cipher
+    quantum_vulnerable: false
+    status: deprecated
+    nist_quantum_security_level: 1
+    aliases: [aes128-cbc, aes192-cbc, aes256-cbc, rijndael-cbc@lysator.liu.se]
+    replacement: chacha20-poly1305
+    rationale: "Legacy CBC mode; disabled by default in OpenSSH."
+    sources: [openssh-releases]
+  - id: des-family
+    name: DES / 3DES
+    family: DES
+    primitive: block-cipher
+    quantum_vulnerable: false
+    status: broken
+    nist_quantum_security_level: 0
+    aliases: [3des-cbc, des-ede3-cbc, 3des, tdea, des-cbc, des, des-cbc@ssh.com]
+    replacement: aes-256
+    rationale: "64-bit block and short keys; classically broken."
+    sources: [nist-sp-800-131a]
+  - id: rc4
+    name: RC4
+    family: RC4
+    primitive: stream-cipher
+    quantum_vulnerable: false
+    status: broken
+    nist_quantum_security_level: 0
+    aliases: [arcfour, arcfour128, arcfour256, rc4]
+    replacement: chacha20-poly1305
+    rationale: "Classically broken."
+    sources: [nist-sp-800-131a]
+  - id: legacy-64bit-block
+    name: Blowfish / CAST / IDEA
+    family: legacy
+    primitive: block-cipher
+    quantum_vulnerable: false
+    status: broken
+    nist_quantum_security_level: 0
+    aliases: [blowfish-cbc, cast128-cbc, idea-cbc]
+    replacement: aes-256
+    rationale: "64-bit block ciphers (Sweet32)."
+    sources: [nist-sp-800-131a]
+  - id: cipher-none
+    name: No encryption
+    family: none
+    primitive: block-cipher
+    quantum_vulnerable: false
+    status: broken
+    nist_quantum_security_level: 0
+    aliases: ["none"]
+    rationale: "No confidentiality."
+    sources: [nist-sp-800-131a]
+
+  # --- Hashes and MACs --------------------------------------------------------------
+  - id: md5
+    name: MD5
+    family: MD5
+    primitive: hash
+    quantum_vulnerable: false
+    status: broken
+    nist_quantum_security_level: 0
+    aliases: [md5, hmac-md5, hmac-md5-96, hmac-md5-etm@openssh.com, hmac-md5-96-etm@openssh.com, md5WithRSAEncryption]
+    replacement: sha384
+    rationale: "Classically broken."
+    sources: [nist-sp-800-131a]
+  - id: sha1
+    name: SHA-1
+    family: SHA-1
+    primitive: hash
+    quantum_vulnerable: false
+    status: broken
+    nist_quantum_security_level: 0
+    aliases: [sha1, sha-1]
+    replacement: sha384
+    rationale: "SHA-1 signatures are classically broken (chosen-prefix collisions)."
+    sources: [nist-sp-800-131a]
+  - id: hmac-sha1
+    name: HMAC-SHA1
+    family: SHA-1
+    primitive: mac
+    quantum_vulnerable: false
+    status: deprecated
+    nist_quantum_security_level: 0
+    aliases: [hmac-sha1, hmac-sha1-96, hmac-sha1-etm@openssh.com, hmac-sha1-96-etm@openssh.com]
+    replacement: hmac-sha2
+    rationale: "Legacy MAC; still unbroken as HMAC but due for removal."
+    sources: [nist-sp-800-131a]
+  - id: ripemd160
+    name: RIPEMD-160
+    family: RIPEMD
+    primitive: mac
+    quantum_vulnerable: false
+    status: deprecated
+    nist_quantum_security_level: 0
+    aliases: [hmac-ripemd160, hmac-ripemd160@openssh.com, hmac-ripemd160-etm@openssh.com, ripemd160]
+    replacement: hmac-sha2
+    rationale: "Legacy hash."
+    sources: [nist-sp-800-131a]
+  - id: sha224
+    name: SHA-224
+    family: SHA-2
+    primitive: hash
+    quantum_vulnerable: false
+    status: deprecated
+    nist_quantum_security_level: 1
+    aliases: [sha224, sha-224]
+    replacement: sha384
+    rationale: "112-bit collision resistance."
+    sources: [nist-ir-8547]
+  - id: sha256
+    name: SHA-256
+    family: SHA-2
+    primitive: hash
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 2
+    aliases: [sha256, sha-256]
+    rationale: "Approved; CNSA 2.0 requires SHA-384 or stronger."
+    sources: [cnsa-2]
+  - id: sha384
+    name: SHA-384
+    family: SHA-2
+    primitive: hash
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 4
+    aliases: [sha384, sha-384]
+    rationale: "Approved."
+    sources: [cnsa-2]
+  - id: sha512
+    name: SHA-512
+    family: SHA-2
+    primitive: hash
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 5
+    aliases: [sha512, sha-512]
+    rationale: "Approved."
+    sources: [cnsa-2]
+  - id: sha3
+    name: SHA-3
+    family: SHA-3
+    primitive: hash
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 2
+    alias_patterns: ["sha3*", "sha3-*", "shake*"]
+    rationale: "Approved."
+    sources: [nist-ir-8547]
+  - id: hmac-sha2
+    name: HMAC-SHA2
+    family: SHA-2
+    primitive: mac
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 2
+    aliases: [hmac-sha2-256, hmac-sha2-512, hmac-sha2-256-etm@openssh.com, hmac-sha2-512-etm@openssh.com]
+    rationale: "Approved."
+    sources: [openssh-releases]
+  - id: umac-128
+    name: UMAC-128
+    family: UMAC
+    primitive: mac
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 1
+    aliases: [umac-128@openssh.com, umac-128-etm@openssh.com]
+    rationale: "Approved."
+    sources: [openssh-releases]
+  - id: umac-64
+    name: UMAC-64
+    family: UMAC
+    primitive: mac
+    quantum_vulnerable: false
+    status: deprecated
+    nist_quantum_security_level: 0
+    aliases: [umac-64@openssh.com, umac-64-etm@openssh.com]
+    replacement: hmac-sha2
+    rationale: "64-bit tag."
+    sources: [openssh-releases]
+
+  # --- Protocols ----------------------------------------------------------------------
+  - id: ssl
+    name: SSL 2/3 and SSH-1
+    family: SSL
+    primitive: protocol
+    quantum_vulnerable: true
+    status: broken
+    nist_quantum_security_level: 0
+    aliases: [SSLv2, SSLv3, SSL-1.5, SSL-1.99, SSH-1.5, SSH-1.99]
+    replacement: tls13
+    rationale: "Classically broken protocols (SSL 2/3, SSH protocol 1)."
+    sources: [rfc8996]
+  - id: tls10
+    name: TLS 1.0
+    family: TLS
+    primitive: protocol
+    quantum_vulnerable: true
+    status: disallowed
+    nist_quantum_security_level: 0
+    aliases: [TLSv1.0, TLSv1]
+    replacement: tls13
+    rationale: "Deprecated by RFC 8996."
+    sources: [rfc8996]
+  - id: tls11
+    name: TLS 1.1
+    family: TLS
+    primitive: protocol
+    quantum_vulnerable: true
+    status: disallowed
+    nist_quantum_security_level: 0
+    aliases: [TLSv1.1]
+    replacement: tls13
+    rationale: "Deprecated by RFC 8996."
+    sources: [rfc8996]
+  - id: tls12
+    name: TLS 1.2
+    family: TLS
+    primitive: protocol
+    quantum_vulnerable: true
+    status: deprecated
+    nist_quantum_security_level: 0
+    aliases: [TLSv1.2]
+    replacement: tls13
+    rationale: "No standard post-quantum key exchange; move to TLS 1.3 (NSA action 2)."
+    sources: [nsa-pp-26-4956, rfc10024]
+  - id: tls13
+    name: TLS 1.3
+    family: TLS
+    primitive: protocol
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 0
+    aliases: [TLSv1.3]
+    rationale: "Required for standard hybrid key exchange."
+    sources: [rfc8446, rfc10024]
+  - id: ssh2
+    name: SSH 2.0
+    family: SSH
+    primitive: protocol
+    quantum_vulnerable: false
+    status: approved
+    nist_quantum_security_level: 0
+    aliases: [SSH-2.0]
+    rationale: "Current SSH protocol; key exchange is assessed separately."
+    sources: [openssh-releases]
+
+rules:
+  - id: SPK-TLS-KEX-001
+    title: "TLS key exchange for modern clients is quantum-vulnerable"
+    description: "A modern client offering hybrid groups still gets a classical key exchange, so recorded traffic is exposed to harvest-now-decrypt-later."
+    match: {protocols: [tls], roles: [key-exchange], quantum_vulnerable: true, params: {negotiated: true}}
+    use: key-establishment
+    remediation: REM-TLS-HYBRID
+    suppressed_by: [SPK-TLS-KEX-004]
+  - id: SPK-TLS-KEX-004
+    title: "Hybrid key exchange is supported but not preferred"
+    description: "The server supports an RFC 10024 hybrid group but picks a classical group for a client that offers both. A configuration change fixes it."
+    match: {protocols: [tls], roles: [key-exchange], quantum_vulnerable: true, params: {negotiated: true, hybrid_supported: true}}
+    use: key-establishment
+    upgradability: config
+    remediation: REM-TLS-PREFER-HYBRID
+  - id: SPK-TLS-KEX-002
+    title: "TLS key exchange uses a transitional or pre-standard post-quantum group"
+    description: "The negotiated group is post-quantum but not the preferred standard (ML-KEM-512 or a Kyber draft)."
+    match: {protocols: [tls], roles: [key-exchange], quantum_vulnerable: false, algorithm_status: [transitional, deprecated], params: {negotiated: true}}
+    use: key-establishment
+    remediation: REM-TLS-HYBRID
+  - id: SPK-TLS-KEX-003
+    title: "Server still accepts pre-standard Kyber draft groups"
+    description: "Kyber draft code points predate FIPS 203 and should be removed."
+    match: {protocols: [tls], roles: [key-exchange], algorithm_ids: [kyber-draft], params: {negotiated: false}}
+    use: key-establishment
+    upgradability: config
+    remediation: REM-TLS-KYBER
+  - id: SPK-TLS-VER-001
+    title: "Legacy TLS or SSL version accepted"
+    description: "TLS 1.0, TLS 1.1 and SSL are disallowed."
+    match: {protocols: [tls], roles: [protocol], algorithm_status: [broken, disallowed]}
+    use: protocol
+    upgradability: config
+    remediation: REM-TLS-VERSIONS
+  - id: SPK-TLS-VER-002
+    title: "TLS 1.3 is not supported"
+    description: "TLS 1.2 has no standard post-quantum key exchange, so every session on this endpoint is quantum-vulnerable."
+    match: {protocols: [tls], roles: [protocol], algorithm_ids: [tls12], params: {max: true}}
+    use: key-establishment
+    remediation: REM-TLS13
+  - id: SPK-TLS-CIPHER-001
+    title: "Weak TLS cipher suite negotiated"
+    description: "The cipher suite chosen for a modern client is broken or disallowed."
+    match: {protocols: [tls], roles: [cipher], algorithm_status: [broken, disallowed]}
+    use: symmetric
+    upgradability: config
+    remediation: REM-TLS-CIPHERS
+  - id: SPK-TLS-CIPHER-002
+    title: "TLS static RSA key transport negotiated"
+    description: "Static RSA suites have no forward secrecy: one key recovery decrypts every recorded session."
+    match: {protocols: [tls], roles: [cipher], algorithm_ids: [tls-suite-static-rsa]}
+    use: key-establishment
+    upgradability: config
+    remediation: REM-TLS-CIPHERS
+  - id: SPK-PKI-001
+    title: "CA certificate with an ECDSA P-256 key (Chrome and Edge distrust from 15 March 2027)"
+    description: "Chrome and Edge stop trusting ECDSA P-256 CA keys from 15 March 2027 (Windows roots from 23 February 2027). Leaf keys are not distrusted."
+    match: {roles: [certificate], algorithm_ids: [ec-p256], params: {is_ca: true}}
+    use: signature
+    upgradability: config
+    deadlines: [chrome-p256-ca-distrust]
+    remediation: REM-PKI-P256-CA
+  - id: SPK-PKI-004
+    title: "Certificate key is classically weak"
+    description: "RSA below 2048 bits, DSA or a small elliptic curve."
+    match: {roles: [certificate], algorithm_status: [broken, disallowed]}
+    use: signature
+    upgradability: config
+    remediation: REM-PKI-REISSUE
+  - id: SPK-PKI-002
+    title: "Certificate key is quantum-vulnerable"
+    description: "RSA, ECDSA and EdDSA certificate keys are deprecated from 2030. Plan ML-DSA certificates; meanwhile use RSA-3072 or P-384 for CA keys."
+    match: {roles: [certificate], quantum_vulnerable: true}
+    use: signature
+    suppressed_by: [SPK-PKI-001, SPK-PKI-004]
+    remediation: REM-PKI-PQ
+  - id: SPK-PKI-003
+    title: "Certificate signed with a broken hash"
+    description: "SHA-1 or MD5 certificate signatures are classically broken."
+    match: {roles: [hash], algorithm_status: [broken, disallowed], params: {usage: certificate-signature}}
+    use: signature
+    upgradability: config
+    remediation: REM-PKI-REISSUE
+  - id: SPK-PKI-005
+    title: "Certificate expired or expires within 30 days"
+    description: "DORA RTS Art. 7(5) asks for prompt renewal."
+    match: {roles: [certificate], params: {source: server, days_to_expiry: {lt: 30}}}
+    use: signature
+    vulnerability: 0.6
+    upgradability: config
+    remediation: REM-PKI-RENEW
+  - id: SPK-SSH-KEX-001
+    title: "SSH key exchange negotiated by current OpenSSH clients is quantum-vulnerable"
+    description: "The server offers no post-quantum key exchange that an OpenSSH 10 client would choose."
+    match: {protocols: [ssh], roles: [key-exchange], quantum_vulnerable: true, params: {negotiated: true}}
+    use: key-establishment
+    remediation: REM-SSH-MLKEM
+  - id: SPK-SSH-KEX-002
+    title: "SSH negotiates the transitional sntrup761 hybrid"
+    description: "Post-quantum, but not NIST-standardised. Prefer mlkem768x25519-sha256."
+    match: {protocols: [ssh], roles: [key-exchange], algorithm_status: [transitional], params: {negotiated: true}}
+    use: key-establishment
+    remediation: REM-SSH-MLKEM
+  - id: SPK-SSH-ALG-001
+    title: "SSH server offers broken algorithms"
+    description: "Old clients can still negotiate them."
+    match: {protocols: [ssh], algorithm_status: [broken, disallowed]}
+    upgradability: config
+    remediation: REM-SSH-WEAK
+  - id: SPK-SSH-HOSTKEY-001
+    title: "SSH host key is quantum-vulnerable"
+    description: "RSA, ECDSA and Ed25519 host keys are deprecated from 2030. OpenSSH 10.6 adds post-quantum host keys."
+    match: {protocols: [ssh], roles: [signature], quantum_vulnerable: true}
+    use: signature
+    suppressed_by: [SPK-SSH-ALG-001]
+    remediation: REM-SSH-HOSTKEY
+  - id: SPK-LIB-OPENSSH-001
+    title: "OpenSSH older than 9.9 cannot use ML-KEM"
+    description: "OpenSSH added mlkem768x25519-sha256 in 9.9 and made it the default in 10.0."
+    match: {roles: [library], raw_names: [openssh], params: {version: {version_lt: "9.9"}}}
+    use: key-establishment
+    vulnerability: 0.85
+    upgradability: package
+    remediation: REM-SSH-MLKEM
+
+remediations:
+  - id: REM-TLS-HYBRID
+    title: "Enable X25519MLKEM768 hybrid key exchange"
+    summary: "Upgrade the TLS library to one with ML-KEM hybrids and put X25519MLKEM768 first in the group list."
+    steps:
+      - "OpenSSL 3.5 or later offers X25519MLKEM768 by default; OpenSSL 3.0 has no ML-KEM. Go 1.24 or later enables the hybrid by default."
+      - "nginx: ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;"
+      - "Apache: SSLOpenSSLConfCmd Groups X25519MLKEM768:X25519:prime256v1"
+      - "HAProxy: curves X25519MLKEM768:X25519:P-256"
+      - "Keep X25519 and P-256 after the hybrid for older clients."
+    verify: "spektri check {protocol}://{location}"
+  - id: REM-TLS-PREFER-HYBRID
+    title: "Prefer the hybrid group"
+    summary: "The library already supports X25519MLKEM768; list it first in the server's group preference."
+    steps:
+      - "Move X25519MLKEM768 to the front of ssl_ecdh_curve / Groups / curves."
+      - "If the server uses its own preference order, check that the hybrid is first."
+    verify: "spektri check {protocol}://{location}"
+  - id: REM-TLS-KYBER
+    title: "Remove Kyber draft groups"
+    summary: "Remove X25519Kyber768Draft00 and similar pre-standard code points from the group list."
+    steps: ["Replace draft groups with X25519MLKEM768 in the server configuration."]
+    verify: "spektri check {protocol}://{location} --deep"
+  - id: REM-TLS-VERSIONS
+    title: "Disable SSL, TLS 1.0 and TLS 1.1"
+    summary: "Allow TLS 1.2 and 1.3 only (TLS 1.3 only where clients allow)."
+    steps:
+      - "nginx: ssl_protocols TLSv1.2 TLSv1.3;"
+      - "Apache: SSLProtocol -all +TLSv1.2 +TLSv1.3"
+      - "openssl.cnf: MinProtocol = TLSv1.2"
+    verify: "spektri check {protocol}://{location}"
+  - id: REM-TLS13
+    title: "Enable TLS 1.3"
+    summary: "TLS 1.3 is required for standard hybrid key exchange (NSA action 2)."
+    steps:
+      - "Upgrade the TLS library or appliance firmware to a version with TLS 1.3, then enable it."
+      - "Then enable X25519MLKEM768 (see REM-TLS-HYBRID)."
+    verify: "spektri check {protocol}://{location}"
+  - id: REM-TLS-CIPHERS
+    title: "Use AEAD cipher suites with forward secrecy"
+    summary: "Offer only ECDHE/DHE suites with AES-GCM or ChaCha20-Poly1305 for TLS 1.2."
+    steps:
+      - "Remove CBC, 3DES, RC4, NULL, EXPORT and static-RSA suites."
+      - "Prefer the server's cipher order so modern suites win."
+    verify: "spektri check {protocol}://{location}"
+  - id: REM-PKI-P256-CA
+    title: "Move to a chain without P-256 CA keys before 15 March 2027"
+    summary: "Ask the CA for a chain whose intermediate and root keys are RSA-3072+ or P-384, or switch CA."
+    steps:
+      - "Identify the issuing CA and request an RSA or P-384 chain (most public CAs offer both)."
+      - "Reissue the leaf if the CA requires it; deploy the new chain on every endpoint."
+      - "Windows stops trusting P-256 roots from 23 February 2027."
+    verify: "spektri check {protocol}://{location}"
+  - id: REM-PKI-PQ
+    title: "Plan post-quantum certificates"
+    summary: "Shorten lifetimes now and plan ML-DSA certificates once CAs and clients support them."
+    steps:
+      - "Use RSA-3072 or P-384 CA keys in the meantime (NSA)."
+      - "Shorten certificate lifetimes to reduce the trust window."
+      - "Test ML-DSA certificates in the lab."
+    verify: "spektri check {protocol}://{location}"
+  - id: REM-PKI-REISSUE
+    title: "Reissue the certificate"
+    summary: "Replace weak keys or SHA-1/MD5 signatures with RSA-3072+, P-384 or ML-DSA."
+    steps: ["Generate a new key pair of at least RSA-3072 or P-384 and request a SHA-256+ signature."]
+    verify: "spektri check {protocol}://{location}"
+  - id: REM-PKI-RENEW
+    title: "Renew the certificate"
+    summary: "Renew before expiry and automate renewal (ACME)."
+    steps: ["Renew now; add expiry monitoring for the certificate register."]
+    verify: "spektri check {protocol}://{location}"
+  - id: REM-SSH-MLKEM
+    title: "Use ML-KEM hybrid key exchange for SSH"
+    summary: "OpenSSH 10.0 or later negotiates mlkem768x25519-sha256 by default."
+    steps:
+      - "Upgrade to OpenSSH 10.0 or later (9.9 supports ML-KEM but does not default to it)."
+      - "sshd_config: KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,curve25519-sha256"
+    verify: "spektri check ssh://{location}"
+  - id: REM-SSH-WEAK
+    title: "Remove broken SSH algorithms"
+    summary: "Drop SHA-1, DSA, 3DES, RC4, CBC and MD5 algorithms from sshd_config."
+    steps:
+      - "Set KexAlgorithms, HostKeyAlgorithms, Ciphers and MACs explicitly to modern values."
+      - "OpenSSH 10.6: enable WarnWeakCrypto on the server."
+    verify: "spektri check ssh://{location}"
+  - id: REM-SSH-HOSTKEY
+    title: "Plan post-quantum SSH host keys"
+    summary: "OpenSSH 10.6 adds post-quantum signature keys; plan host key rotation."
+    steps:
+      - "Inventory host keys and the clients that pin them (known_hosts, SSHFP)."
+      - "Add a post-quantum host key alongside the existing one once clients support it."
+    verify: "spektri check ssh://{location}"
+
+risk:
+  weights: {M: 0.35, E: 0.20, U: 0.20, D: 0.25}
+  vulnerability:
+    - {when: {status: [broken, disallowed]}, value: 1.0, label: "broken or disallowed"}
+    - {when: {quantum_vulnerable: true, advisory: true}, value: 0.9, label: "quantum-vulnerable and on the AI-advisory watchlist"}
+    - {when: {quantum_vulnerable: true, use: [key-establishment, protocol]}, value: 0.85, label: "quantum-vulnerable key establishment"}
+    - {when: {quantum_vulnerable: true}, value: 0.75, label: "quantum-vulnerable signature"}
+    - {when: {status: [deprecated]}, value: 0.6, label: "legacy symmetric or hash"}
+    - {when: {status: [transitional, watch]}, value: 0.25, label: "transitional"}
+    - {when: {status: [approved-hybrid]}, value: 0.1, label: "approved hybrid"}
+    - {when: {}, value: 0.0, label: "approved"}
+  exposure: {internet: 1.0, partner: 0.8, internal: 0.5, isolated: 0.2}
+  upgrade_difficulty: {hardware: 1.0, firmware: 0.8, vendor: 0.6, package: 0.3, config: 0.1}
+  migration_years: {config: 0.5, package: 1, vendor: 2, firmware: 4, hardware: 7}
+  criticality: {critical: 1.0, high: 0.85, medium: 0.7, low: 0.5}
+  # D: exact days for the first bucket, whole years remaining (rounded down) for the rest.
+  deadline_buckets:
+    - {max_days: 180, value: 1.0}
+    - {max_years: 1, value: 0.8}
+    - {max_years: 3, value: 0.5}
+    - {max_years: 5, value: 0.3}
+  deadline_default: 0.1
+  priority_bands: {P1: 70, P2: 40, P3: 20, hard_deadline_days: 180}
+  planning_threat_year: 2030
+  default_trust_lifetime_years: 2
+  asset_score_bonus: 5
+
+mappings:
+  references:
+    nis2-21-2-h: {regulation: NIS2, title: "Art. 21(2)(h): policies and procedures on cryptography and encryption", url: "https://eur-lex.europa.eu/eli/dir/2022/2555/oj"}
+    nis2-21-2-i: {regulation: NIS2, title: "Art. 21(2)(i): asset management"}
+    nis2-21-2-de: {regulation: NIS2, title: "Art. 21(2)(d)/(e): supply chain and secure development"}
+    cir-9-1: {regulation: CIR 2024/2690, title: "Annex 9.1: cryptography policy aligned with asset classification and risk", url: "https://eur-lex.europa.eu/eli/reg_impl/2024/2690/oj"}
+    cir-9-2-b: {regulation: CIR 2024/2690, title: "Annex 9.2(b): approved protocols, algorithms and cipher strength; crypto-agility"}
+    cir-9-2-keys: {regulation: CIR 2024/2690, title: "Annex 9.2: key and certificate lifecycle"}
+    cir-9-3: {regulation: CIR 2024/2690, title: "Annex 9.3: review against the state of the art"}
+    dora-8: {regulation: DORA, title: "Art. 8: identify and document ICT assets", url: "https://eur-lex.europa.eu/eli/reg/2022/2554/oj"}
+    dora-rts-6-2: {regulation: DORA RTS 2024/1774, title: "Art. 6(1)-(2): encryption in transit based on classification and risk", url: "https://eur-lex.europa.eu/eli/reg_del/2024/1774/oj"}
+    dora-rts-6-4: {regulation: DORA RTS 2024/1774, title: "Art. 6(4): update cryptography as cryptanalysis develops"}
+    dora-rts-7-4: {regulation: DORA RTS 2024/1774, title: "Art. 7(4): register of certificates and certificate-storing devices"}
+    dora-rts-7-5: {regulation: DORA RTS 2024/1774, title: "Art. 7(5): renew certificates promptly"}
+    cra-i-2e: {regulation: CRA, title: "Annex I Part I (2)(e): confidentiality by state-of-the-art encryption", url: "https://eur-lex.europa.eu/eli/reg/2024/2847/oj"}
+    gdpr-32: {regulation: GDPR, title: "Art. 32: security of processing (encryption)", url: "https://eur-lex.europa.eu/eli/reg/2016/679/oj"}
+    eu-roadmap: {regulation: EU PQC roadmap, title: "High-risk systems migrated by end-2030; inventories by end-2026"}
+    traficom-hybrid: {regulation: Traficom, title: "Hybrid mode required for post-quantum key establishment"}
+    nsa-1: {regulation: NSA PP-26-4956, title: "Action 1: inventory"}
+    nsa-2: {regulation: NSA PP-26-4956, title: "Action 2: TLS 1.3 with approved profiles"}
+    nsa-3: {regulation: NSA PP-26-4956, title: "Action 3: PQC CAs and roots"}
+    nsa-4: {regulation: NSA PP-26-4956, title: "Action 4: replace certificates, PKI and code signing"}
+    nsa-5: {regulation: NSA PP-26-4956, title: "Action 5: update software and firmware"}
+    nsa-6: {regulation: NSA PP-26-4956, title: "Action 6: triage non-upgradable systems"}
+  rules:
+    SPK-TLS-KEX-001: [nis2-21-2-h, cir-9-2-b, dora-rts-6-2, dora-rts-6-4, eu-roadmap, traficom-hybrid, gdpr-32, cra-i-2e, nsa-2]
+    SPK-TLS-KEX-004: [nis2-21-2-h, cir-9-2-b, dora-rts-6-4, traficom-hybrid, nsa-2]
+    SPK-TLS-KEX-002: [nis2-21-2-h, cir-9-2-b, dora-rts-6-4, traficom-hybrid]
+    SPK-TLS-KEX-003: [cir-9-2-b, dora-rts-6-4]
+    SPK-TLS-VER-001: [nis2-21-2-h, cir-9-2-b, dora-rts-6-2, gdpr-32, nsa-2]
+    SPK-TLS-VER-002: [nis2-21-2-h, cir-9-2-b, dora-rts-6-2, dora-rts-6-4, eu-roadmap, nsa-2]
+    SPK-TLS-CIPHER-001: [nis2-21-2-h, cir-9-2-b, dora-rts-6-2, gdpr-32]
+    SPK-TLS-CIPHER-002: [nis2-21-2-h, cir-9-2-b, dora-rts-6-2, dora-rts-6-4, gdpr-32]
+    SPK-PKI-001: [cir-9-2-keys, dora-rts-7-4, dora-rts-6-4, nsa-3, nsa-4]
+    SPK-PKI-002: [cir-9-2-keys, dora-rts-7-4, dora-rts-6-4, eu-roadmap, nsa-4]
+    SPK-PKI-003: [cir-9-2-keys, dora-rts-7-4]
+    SPK-PKI-004: [cir-9-2-keys, dora-rts-7-4, cir-9-2-b]
+    SPK-PKI-005: [cir-9-2-keys, dora-rts-7-4, dora-rts-7-5]
+    SPK-SSH-KEX-001: [nis2-21-2-h, cir-9-2-b, dora-rts-6-2, dora-rts-6-4, eu-roadmap, traficom-hybrid]
+    SPK-SSH-KEX-002: [cir-9-2-b, dora-rts-6-4]
+    SPK-SSH-ALG-001: [nis2-21-2-h, cir-9-2-b, dora-rts-6-2]
+    SPK-SSH-HOSTKEY-001: [cir-9-2-keys, dora-rts-6-4, eu-roadmap]
+    SPK-LIB-OPENSSH-001: [nis2-21-2-de, cir-9-2-b, nsa-5]
+
+advisories:
+  - id: lattice-2026-11
+    title: "Anthropic's lattice papers (30 November 2026)"
+    published: 2026-11-30
+    label: fact
+    summary: "A quantum algorithm against the module lattices under ML-KEM and ML-DSA. Not practical: the Cryptography Incident Review Group puts the cost for even ML-KEM-512/ML-DSA-44 far above 2^1000 quantum operations, and the UK NCSC's advice is unchanged. Policy response: prefer hybrids and larger ML-KEM parameter sets; keep lattices."
+    sources: [lattice-papers-2026-11]
+  - id: ai-2026-12
+    title: "AI-disclosed weaknesses in deployed cryptography (2-5 December 2026)"
+    published: 2026-12-05
+    label: advisory
+    summary: "NSA, CISA and ONCD said frontier AI companies had disclosed discoveries affecting some cryptographic systems in use: not an immediate and widespread threat, but National Security Systems must accelerate PQC migration. On 5 December Anthropic and OpenAI confirmed the findings were theirs, made independently, in the underlying mathematics; they do not affect NIST's post-quantum standards and are unrelated to the lattice papers. No algorithm has been named. Spektri labels watchlisted algorithms 'advisory' until one is publicly named."
+    sources: [nsa-pp-26-4956, ai-disclosure-2026-12]
+  - id: p256-distrust-2026-12
+    title: "Browser and OS distrust of P-256 CA keys (3-4 December 2026)"
+    published: 2026-12-04
+    label: fact
+    summary: "Chrome intends to stop trusting ECDSA P-256 CA keys from 15 March 2027; P-256 CAs signed 27.5% of new TLS certificates in November 2026. Edge follows on the same date and Windows stops trusting P-256 roots from 23 February 2027; Mozilla is evaluating. Google has not linked this to the disclosures, and no practical attack on P-256 has been published."
+    sources: [chrome-p256-2026-12, microsoft-p256-2026-12, ctlogs-2026-11]
+
+timeline:
+  - {date: 2026-12-31, title: "EU roadmap: cryptographic inventories in place", source: eu-roadmap-2025}
+  - {date: 2027-02-23, title: "Windows stops trusting P-256 roots", source: microsoft-p256-2026-12}
+  - {date: 2027-03-15, title: "Chrome and Edge stop trusting P-256 CA keys", source: chrome-p256-2026-12}
+  - {date: 2027-12-11, title: "Cyber Resilience Act main obligations apply", source: cra}
+  - {date: 2030-01-01, title: "NIST IR 8547: RSA and ECC deprecated", source: nist-ir-8547}
+  - {date: 2030-12-31, title: "EU high-risk systems migrated; US federal PQC key establishment", source: eu-roadmap-2025}
+  - {date: 2031-01-01, title: "UK NCSC: highest-priority migrations complete", source: uk-ncsc}
+  - {date: 2031-12-31, title: "US federal PQC signatures", source: eo-14412}
+  - {date: 2035-01-01, title: "NIST IR 8547: RSA and ECC disallowed", source: nist-ir-8547}
+  - {date: 2035-12-31, title: "EU and UK: migration complete", source: eu-roadmap-2025}
+
+waves:
+  - wave: 0
+    title: "Quick wins"
+    when: "Now – Q1 2027"
+    description: "Replace chains with P-256 CAs, remove broken algorithms, move to TLS 1.3 and turn on hybrids where only a config or package change is needed (OpenSSL 3.5+, OpenSSH 10+, Go 1.24+)."
+    match: {rules: [SPK-PKI-001, SPK-PKI-003, SPK-PKI-004, SPK-PKI-005, SPK-TLS-VER-001, SPK-TLS-CIPHER-001, SPK-TLS-CIPHER-002, SPK-SSH-ALG-001, SPK-TLS-KEX-003, SPK-TLS-KEX-004]}
+  - wave: 0
+    title: "Quick wins"
+    when: "Now – Q1 2027"
+    description: "Hybrid key exchange where a config or package change suffices."
+    match: {rules: [SPK-TLS-KEX-001, SPK-TLS-KEX-002, SPK-TLS-VER-002, SPK-SSH-KEX-001, SPK-SSH-KEX-002, SPK-LIB-OPENSSH-001], upgradability: [config, package]}
+  - wave: 3
+    title: "Contain non-upgradable systems"
+    when: "Ongoing"
+    description: "Isolate firmware and hardware that cannot be upgraded, add live detection and plan replacement."
+    match: {upgradability: [firmware, hardware]}
+  - wave: 1
+    title: "Harvest-now-decrypt-later channels"
+    when: "2027"
+    description: "Key establishment on channels carrying long-lived data, VPNs, and PKI planning."
+    match: {uses: [key-establishment, protocol]}
+  - wave: 2
+    title: "Signatures, code signing and appliances"
+    when: "2028 – 2030"
+    description: "Certificates, host keys, code signing and vendor appliances."
+    match: {}

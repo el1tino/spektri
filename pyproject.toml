@@ -1,0 +1,111 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "spektri"
+dynamic = ["version"]
+description = "See your cryptography's spectrum, without touching it. A local, read-only PQC readiness scanner for EU companies."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+authors = [{ name = "Daniel Tiihonen" }]
+keywords = ["post-quantum", "pqc", "cbom", "tls", "ssh", "nis2", "dora", "ml-kem", "cryptography-inventory"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Information Technology",
+  "Intended Audience :: System Administrators",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Security :: Cryptography",
+]
+# Keep this list short: every dependency is supply-chain surface (spec section 7).
+dependencies = [
+  "typer>=0.15",
+  "rich>=13.9",
+  "pydantic>=2.9",
+  "pyyaml>=6.0.2",
+  "jsonschema>=4.23",
+  "cryptography>=46",
+  "jinja2>=3.1.5",
+]
+
+[project.optional-dependencies]
+network = []          # the network collector needs only the core dependencies
+dev = [
+  "pytest>=8.3",
+  "pytest-cov>=6.0",
+  "hypothesis>=6.120",
+  "ruff>=0.8",
+  "mypy>=1.13",
+  "types-PyYAML",
+  "types-jsonschema",
+]
+
+[project.scripts]
+spektri = "spektri.cli.app:main"
+
+[project.entry-points."spektri.collectors"]
+tls = "spektri.collectors.network.tls:TLSCollector"
+ssh = "spektri.collectors.network.ssh:SSHCollector"
+
+[project.urls]
+Source = "https://github.com/el1tino/spektri"
+Issues = "https://github.com/el1tino/spektri/issues"
+
+[tool.hatch.version]
+path = "src/spektri/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/spektri"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/spektri", "tests", "lab", "README.md", "LICENSE", "SECURITY.md", "pyproject.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+  "slow: long-running benchmark tests (deselect with -m 'not slow')",
+  "network: tests that open loopback sockets",
+]
+filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]
+
+[tool.coverage.run]
+source = ["spektri"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "PL", "C4", "PT", "RET"]
+ignore = [
+  "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR0917", "PLR2004",  # complexity thresholds: reviewed by hand
+  "S101",                                                    # asserts are fine in tests
+  "RUF001", "RUF002", "RUF003",                              # typographic characters in prose
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "PLC0415", "PT011", "PT018", "E501"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+mypy_path = "src"
+packages = ["spektri"]
+
+[[tool.mypy.overrides]]
+module = ["spektri.cli.*"]
+disallow_untyped_decorators = false

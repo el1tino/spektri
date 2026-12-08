@@ -1,0 +1,180 @@
+"""Scope Guard: every target must be approved before any byte is sent (spec 7)."""
+
+from __future__ import annotations
+
+import datetime as dt
+from pathlib import Path
+
+import pytest
+
+from conftest import AS_OF
+from spektri.core.errors import ScopeFileError, ScopeViolation, TargetError
+from spektri.core.scope import (
+    Exclusions,
+    ScopeFile,
+    ScopeGuard,
+    Targets,
+    default_scope,
+    dump_scope,
+    load_scope,
+    parse_endpoint,
+)
+
+RESOLVE = {
+    "intranet.lab": ["10.0.0.5"],
+    "www.example.eu": ["93.184.216.34"],
+    "mixed.lab": ["10.0.0.9", "10.9.9.9"],
+}
+
+
+def resolver(host: str) -> list[str]:
+    if host not in RESOLVE:
+        raise OSError("NXDOMAIN")
+    return RESOLVE[host]
+
+
+def guard(
+    *, txt: dict[str, list[str]] | None = None, today: dt.date = AS_OF, **targets: object
+) -> ScopeGuard:
+    scope = ScopeFile(
+        name="t",
+        approver="CISO",
+        ticket="CHG-1",
+        valid_from=AS_OF,
+        valid_until=AS_OF + dt.timedelta(days=30),
+        targets=Targets.model_validate({"ports": [443, 22], **targets}),
+        exclude=Exclusions(hosts=["printer.lab"], cidrs=["10.0.0.128/25"]),
+    )
+    records = txt or {}
+    return ScopeGuard(
+        scope, resolver=resolver, txt_resolver=lambda name: records.get(name, []), today=today
+    )
+
+
+def test_listed_internal_host_is_authorized() -> None:
+    ep = guard(hosts=["intranet.lab"]).authorize("intranet.lab", 443)
+    assert (ep.ip, ep.port, ep.protocol, ep.exposure_hint) == ("10.0.0.5", 443, "tls", "internal")
+    assert ep.sni == "intranet.lab"
+
+
+def test_port_outside_scope_is_refused() -> None:
+    g = guard(hosts=["intranet.lab"])
+    with pytest.raises(ScopeViolation, match="port 8443"):
+        g.authorize("intranet.lab", 8443)
+    assert g.refused and g.refused[0][0] == "intranet.lab:8443"
+
+
+def test_unlisted_host_and_address_are_refused() -> None:
+    g = guard(cidrs=["10.0.0.0/24"])
+    with pytest.raises(ScopeViolation):
+        g.authorize("192.168.1.1", 443)
+    with pytest.raises(ScopeViolation):
+        g.authorize("unknown.lab", 443)
+    assert g.authorize("10.0.0.7", 22).protocol == "ssh"
+
+
+def test_exclusions_win_over_inclusion() -> None:
+    g = guard(cidrs=["10.0.0.0/24"], hosts=["printer.lab"])
+    with pytest.raises(ScopeViolation, match="excluded"):
+        g.authorize("10.0.0.200", 443)
+    with pytest.raises(ScopeViolation, match="excluded"):
+        g.authorize("printer.lab", 443)
+
+
+def test_public_ip_literal_is_refused_even_inside_a_cidr() -> None:
+    with pytest.raises(ScopeViolation, match="public IP literals"):
+        guard(cidrs=["93.184.216.0/24"]).authorize("93.184.216.34", 443)
+
+
+def test_internet_host_needs_dns_proof() -> None:
+    g = guard(hosts=["www.example.eu"])
+    with pytest.raises(ScopeViolation, match="DNS proof"):
+        g.authorize("www.example.eu", 443)
+    digest = g.scope_sha256
+    proved = guard(
+        hosts=["www.example.eu"], txt={"_spektri-scope.example.eu": [f"spektri-scope={digest}"]}
+    )
+    assert proved.authorize("www.example.eu", 443).exposure_hint == "internet"
+
+
+def test_wildcard_hosts_match_subdomains_only() -> None:
+    g = guard(hosts=["*.lab"])
+    assert g.authorize("intranet.lab", 443).ip == "10.0.0.5"
+    with pytest.raises(ScopeViolation):
+        g.authorize("lab", 443)
+
+
+def test_explicit_endpoint_authorizes_its_port_and_protocol() -> None:
+    g = guard(endpoints=["smtp://intranet.lab:2525"])
+    assert g.authorize("intranet.lab", 2525).protocol == "smtp"
+    with pytest.raises(ScopeViolation, match="only as smtp"):
+        g.authorize("intranet.lab", 2525, "tls")
+
+
+def test_egress_guard_blocks_unapproved_addresses() -> None:
+    g = guard(hosts=["intranet.lab"])
+    with pytest.raises(ScopeViolation):
+        g.assert_connect_allowed("10.0.0.5", 443)  # not authorized yet
+    g.authorize("intranet.lab", 443)
+    g.assert_connect_allowed("10.0.0.5", 443)
+    with pytest.raises(ScopeViolation):
+        g.assert_connect_allowed("10.0.0.5", 22)
+
+
+def test_expired_and_future_scopes_are_rejected() -> None:
+    with pytest.raises(ScopeFileError, match="expired"):
+        guard(hosts=["intranet.lab"], today=AS_OF + dt.timedelta(days=31))
+    with pytest.raises(ScopeFileError, match="not valid until"):
+        guard(hosts=["intranet.lab"], today=AS_OF - dt.timedelta(days=1))
+
+
+def test_large_scope_needs_confirmation() -> None:
+    scope = default_scope("big", "CISO", "CHG-2", cidrs=["10.0.0.0/8"], today=AS_OF)
+    with pytest.raises(ScopeFileError, match="/16"):
+        ScopeGuard(scope, today=AS_OF)
+    assert ScopeGuard(scope, today=AS_OF, confirm_large_scope=True).scope_sha256 == scope.sha256()
+
+
+def test_scope_hash_is_stable_across_dump_and_load(tmp_path: Path) -> None:
+    scope = default_scope(
+        "s", "CISO", "CHG-3", hosts=["intranet.lab"], cidrs=["10.0.0.0/30"], today=AS_OF
+    )
+    path = tmp_path / "scope.yaml"
+    path.write_text(dump_scope(scope))
+    assert load_scope(path).sha256() == scope.sha256()
+    planned = ScopeGuard(load_scope(path), resolver=resolver, today=AS_OF).planned_targets()
+    assert {(s.host, s.port) for s in planned} == {
+        ("intranet.lab", 443),
+        ("10.0.0.1", 443),
+        ("10.0.0.2", 443),
+    }
+
+
+def test_scope_file_requires_approver_and_ticket(tmp_path: Path) -> None:
+    path = tmp_path / "scope.yaml"
+    path.write_text(
+        "name: x\napprover: ''\nticket: T\nvalid_from: 2026-12-01\nvalid_until: 2026-12-31\ntargets: {}\n"
+    )
+    with pytest.raises(ScopeFileError):
+        load_scope(path)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("lab.example", ("lab.example", 443, None)),
+        ("lab.example:8443", ("lab.example", 8443, None)),
+        ("ssh://10.0.0.1", ("10.0.0.1", 22, "ssh")),
+        ("smtp://mx.lab:587", ("mx.lab", 587, "smtp")),
+        ("[2001:db8::1]:993", ("2001:db8::1", 993, None)),
+    ],
+)
+def test_parse_endpoint(text: str, expected: tuple[str, int, str | None]) -> None:
+    spec = parse_endpoint(text)
+    assert (spec.host, spec.port, spec.protocol) == expected
+
+
+@pytest.mark.parametrize("text", ["ftp://x:21", "host:notaport", ":443", "host:70000"])
+def test_parse_endpoint_rejects_garbage(text: str) -> None:
+    with pytest.raises(TargetError):
+        parse_endpoint(text)

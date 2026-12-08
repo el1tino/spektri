@@ -1,0 +1,1389 @@
+{
+  "$defs": {
+    "Advisory": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "label": {
+          "enum": [
+            "fact",
+            "advisory",
+            "precaution"
+          ],
+          "title": "Label",
+          "type": "string"
+        },
+        "published": {
+          "format": "date",
+          "title": "Published",
+          "type": "string"
+        },
+        "sources": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Sources",
+          "type": "array"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "published",
+        "label",
+        "summary"
+      ],
+      "title": "Advisory",
+      "type": "object"
+    },
+    "Algorithm": {
+      "additionalProperties": false,
+      "properties": {
+        "advisories": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Advisories",
+          "type": "array"
+        },
+        "alias_patterns": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Alias Patterns",
+          "type": "array"
+        },
+        "aliases": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Aliases",
+          "type": "array"
+        },
+        "deadlines": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Deadlines",
+          "type": "array"
+        },
+        "family": {
+          "title": "Family",
+          "type": "string"
+        },
+        "hybrid_components": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Hybrid Components",
+          "type": "array"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "key_size": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KeySize"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "nist_quantum_security_level": {
+          "maximum": 5,
+          "minimum": 0,
+          "title": "Nist Quantum Security Level",
+          "type": "integer"
+        },
+        "oid": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Oid"
+        },
+        "parameter_set": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parameter Set"
+        },
+        "primitive": {
+          "title": "Primitive",
+          "type": "string"
+        },
+        "quantum_vulnerable": {
+          "title": "Quantum Vulnerable",
+          "type": "boolean"
+        },
+        "rationale": {
+          "title": "Rationale",
+          "type": "string"
+        },
+        "replacement": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Replacement"
+        },
+        "sources": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Sources",
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "approved",
+            "approved-hybrid",
+            "watch",
+            "transitional",
+            "deprecated",
+            "disallowed",
+            "broken"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "watch": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Watch",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "family",
+        "primitive",
+        "quantum_vulnerable",
+        "status",
+        "nist_quantum_security_level",
+        "rationale"
+      ],
+      "title": "Algorithm",
+      "type": "object"
+    },
+    "ChangelogEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "changes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Changes",
+          "type": "array"
+        },
+        "date": {
+          "format": "date",
+          "title": "Date",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "date",
+        "changes"
+      ],
+      "title": "ChangelogEntry",
+      "type": "object"
+    },
+    "Deadline": {
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "format": "date",
+          "title": "Date",
+          "type": "string"
+        },
+        "hard": {
+          "default": false,
+          "title": "Hard",
+          "type": "boolean"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "profiles": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Profiles",
+          "type": "array"
+        },
+        "selectors": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeadlineSelector"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "date",
+        "title",
+        "source"
+      ],
+      "title": "Deadline",
+      "type": "object"
+    },
+    "DeadlineBucket": {
+      "additionalProperties": false,
+      "properties": {
+        "max_days": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Days"
+        },
+        "max_years": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Years"
+        },
+        "value": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "title": "DeadlineBucket",
+      "type": "object"
+    },
+    "DeadlineSelector": {
+      "additionalProperties": false,
+      "properties": {
+        "algorithm_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Algorithm Ids"
+        },
+        "quantum_vulnerable": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Quantum Vulnerable"
+        },
+        "roles": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Roles"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "approved",
+                  "approved-hybrid",
+                  "watch",
+                  "transitional",
+                  "deprecated",
+                  "disallowed",
+                  "broken"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Status"
+        },
+        "use": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "key-establishment",
+                  "signature",
+                  "symmetric",
+                  "hash",
+                  "protocol"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Use"
+        }
+      },
+      "title": "DeadlineSelector",
+      "type": "object"
+    },
+    "KeySize": {
+      "additionalProperties": false,
+      "properties": {
+        "max": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max"
+        },
+        "min": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min"
+        }
+      },
+      "title": "KeySize",
+      "type": "object"
+    },
+    "Mappings": {
+      "additionalProperties": false,
+      "properties": {
+        "references": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Reference"
+          },
+          "title": "References",
+          "type": "object"
+        },
+        "rules": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": "Rules",
+          "type": "object"
+        }
+      },
+      "required": [
+        "references",
+        "rules"
+      ],
+      "title": "Mappings",
+      "type": "object"
+    },
+    "PriorityBands": {
+      "additionalProperties": false,
+      "properties": {
+        "P1": {
+          "default": 70,
+          "title": "P1",
+          "type": "integer"
+        },
+        "P2": {
+          "default": 40,
+          "title": "P2",
+          "type": "integer"
+        },
+        "P3": {
+          "default": 20,
+          "title": "P3",
+          "type": "integer"
+        },
+        "hard_deadline_days": {
+          "default": 180,
+          "title": "Hard Deadline Days",
+          "type": "integer"
+        }
+      },
+      "title": "PriorityBands",
+      "type": "object"
+    },
+    "Profile": {
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "default": false,
+          "title": "Default",
+          "type": "boolean"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "min_vulnerability_quantum_vulnerable": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Vulnerability Quantum Vulnerable"
+        },
+        "planning_threat_year": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Planning Threat Year"
+        },
+        "precautionary": {
+          "default": false,
+          "title": "Precautionary",
+          "type": "boolean"
+        },
+        "regulations": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Regulations",
+          "type": "array"
+        },
+        "status_overrides": {
+          "additionalProperties": {
+            "enum": [
+              "approved",
+              "approved-hybrid",
+              "watch",
+              "transitional",
+              "deprecated",
+              "disallowed",
+              "broken"
+            ],
+            "type": "string"
+          },
+          "title": "Status Overrides",
+          "type": "object"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "description"
+      ],
+      "title": "Profile",
+      "type": "object"
+    },
+    "Reference": {
+      "additionalProperties": false,
+      "properties": {
+        "regulation": {
+          "title": "Regulation",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Url"
+        }
+      },
+      "required": [
+        "title",
+        "regulation"
+      ],
+      "title": "Reference",
+      "type": "object"
+    },
+    "Remediation": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Steps",
+          "type": "array"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "verify": {
+          "title": "Verify",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "summary",
+        "steps",
+        "verify"
+      ],
+      "title": "Remediation",
+      "type": "object"
+    },
+    "RiskConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "asset_score_bonus": {
+          "default": 5.0,
+          "title": "Asset Score Bonus",
+          "type": "number"
+        },
+        "criticality": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Criticality",
+          "type": "object"
+        },
+        "deadline_buckets": {
+          "items": {
+            "$ref": "#/$defs/DeadlineBucket"
+          },
+          "title": "Deadline Buckets",
+          "type": "array"
+        },
+        "deadline_default": {
+          "title": "Deadline Default",
+          "type": "number"
+        },
+        "default_trust_lifetime_years": {
+          "default": 2.0,
+          "title": "Default Trust Lifetime Years",
+          "type": "number"
+        },
+        "exposure": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Exposure",
+          "type": "object"
+        },
+        "migration_years": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Migration Years",
+          "type": "object"
+        },
+        "planning_threat_year": {
+          "default": 2030,
+          "title": "Planning Threat Year",
+          "type": "integer"
+        },
+        "priority_bands": {
+          "$ref": "#/$defs/PriorityBands"
+        },
+        "upgrade_difficulty": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Upgrade Difficulty",
+          "type": "object"
+        },
+        "vulnerability": {
+          "items": {
+            "$ref": "#/$defs/VulnerabilityClass"
+          },
+          "title": "Vulnerability",
+          "type": "array"
+        },
+        "weights": {
+          "$ref": "#/$defs/Weights"
+        }
+      },
+      "required": [
+        "weights",
+        "vulnerability",
+        "exposure",
+        "upgrade_difficulty",
+        "migration_years",
+        "criticality",
+        "deadline_buckets",
+        "deadline_default"
+      ],
+      "title": "RiskConfig",
+      "type": "object"
+    },
+    "Rule": {
+      "additionalProperties": false,
+      "properties": {
+        "deadlines": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Deadlines",
+          "type": "array"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "match": {
+          "$ref": "#/$defs/RuleMatch"
+        },
+        "remediation": {
+          "title": "Remediation",
+          "type": "string"
+        },
+        "suppressed_by": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Suppressed By",
+          "type": "array"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "upgradability": {
+          "anyOf": [
+            {
+              "enum": [
+                "config",
+                "package",
+                "vendor",
+                "firmware",
+                "hardware"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Upgradability"
+        },
+        "use": {
+          "anyOf": [
+            {
+              "enum": [
+                "key-establishment",
+                "signature",
+                "symmetric",
+                "hash",
+                "protocol"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Use"
+        },
+        "vulnerability": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vulnerability"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "description",
+        "match",
+        "remediation"
+      ],
+      "title": "Rule",
+      "type": "object"
+    },
+    "RuleMatch": {
+      "additionalProperties": false,
+      "properties": {
+        "algorithm_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Algorithm Ids"
+        },
+        "algorithm_status": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "approved",
+                  "approved-hybrid",
+                  "watch",
+                  "transitional",
+                  "deprecated",
+                  "disallowed",
+                  "broken"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Algorithm Status"
+        },
+        "params": {
+          "additionalProperties": true,
+          "title": "Params",
+          "type": "object"
+        },
+        "protocols": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Protocols"
+        },
+        "quantum_vulnerable": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Quantum Vulnerable"
+        },
+        "raw_names": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Raw Names"
+        },
+        "roles": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Roles"
+        }
+      },
+      "title": "RuleMatch",
+      "type": "object"
+    },
+    "Source": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "published": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Published"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Url"
+        }
+      },
+      "required": [
+        "id",
+        "title"
+      ],
+      "title": "Source",
+      "type": "object"
+    },
+    "TimelineItem": {
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "format": "date",
+          "title": "Date",
+          "type": "string"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "date",
+        "title",
+        "source"
+      ],
+      "title": "TimelineItem",
+      "type": "object"
+    },
+    "VulnerabilityClass": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "value": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Value",
+          "type": "number"
+        },
+        "when": {
+          "$ref": "#/$defs/VulnerabilityWhen"
+        }
+      },
+      "required": [
+        "when",
+        "value",
+        "label"
+      ],
+      "title": "VulnerabilityClass",
+      "type": "object"
+    },
+    "VulnerabilityWhen": {
+      "additionalProperties": false,
+      "properties": {
+        "advisory": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Advisory"
+        },
+        "quantum_vulnerable": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Quantum Vulnerable"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "approved",
+                  "approved-hybrid",
+                  "watch",
+                  "transitional",
+                  "deprecated",
+                  "disallowed",
+                  "broken"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Status"
+        },
+        "use": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "key-establishment",
+                  "signature",
+                  "symmetric",
+                  "hash",
+                  "protocol"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Use"
+        }
+      },
+      "title": "VulnerabilityWhen",
+      "type": "object"
+    },
+    "Wave": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "match": {
+          "$ref": "#/$defs/WaveMatch"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "wave": {
+          "title": "Wave",
+          "type": "integer"
+        },
+        "when": {
+          "title": "When",
+          "type": "string"
+        }
+      },
+      "required": [
+        "wave",
+        "title",
+        "when",
+        "description",
+        "match"
+      ],
+      "title": "Wave",
+      "type": "object"
+    },
+    "WaveMatch": {
+      "additionalProperties": false,
+      "properties": {
+        "roles": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Roles"
+        },
+        "rules": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rules"
+        },
+        "upgradability": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "config",
+                  "package",
+                  "vendor",
+                  "firmware",
+                  "hardware"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Upgradability"
+        },
+        "uses": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "key-establishment",
+                  "signature",
+                  "symmetric",
+                  "hash",
+                  "protocol"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Uses"
+        }
+      },
+      "title": "WaveMatch",
+      "type": "object"
+    },
+    "Weights": {
+      "additionalProperties": false,
+      "properties": {
+        "D": {
+          "title": "D",
+          "type": "number"
+        },
+        "E": {
+          "title": "E",
+          "type": "number"
+        },
+        "M": {
+          "title": "M",
+          "type": "number"
+        },
+        "U": {
+          "title": "U",
+          "type": "number"
+        }
+      },
+      "required": [
+        "M",
+        "E",
+        "U",
+        "D"
+      ],
+      "title": "Weights",
+      "type": "object"
+    }
+  },
+  "$id": "https://github.com/el1tino/spektri/policy/schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "advisories": {
+      "items": {
+        "$ref": "#/$defs/Advisory"
+      },
+      "title": "Advisories",
+      "type": "array"
+    },
+    "algorithms": {
+      "items": {
+        "$ref": "#/$defs/Algorithm"
+      },
+      "title": "Algorithms",
+      "type": "array"
+    },
+    "changelog": {
+      "items": {
+        "$ref": "#/$defs/ChangelogEntry"
+      },
+      "title": "Changelog",
+      "type": "array"
+    },
+    "deadlines": {
+      "items": {
+        "$ref": "#/$defs/Deadline"
+      },
+      "title": "Deadlines",
+      "type": "array"
+    },
+    "expires_at": {
+      "format": "date-time",
+      "title": "Expires At",
+      "type": "string"
+    },
+    "issued_at": {
+      "format": "date-time",
+      "title": "Issued At",
+      "type": "string"
+    },
+    "license": {
+      "title": "License",
+      "type": "string"
+    },
+    "mappings": {
+      "$ref": "#/$defs/Mappings"
+    },
+    "policy_version": {
+      "title": "Policy Version",
+      "type": "string"
+    },
+    "profiles": {
+      "items": {
+        "$ref": "#/$defs/Profile"
+      },
+      "title": "Profiles",
+      "type": "array"
+    },
+    "remediations": {
+      "items": {
+        "$ref": "#/$defs/Remediation"
+      },
+      "title": "Remediations",
+      "type": "array"
+    },
+    "risk": {
+      "$ref": "#/$defs/RiskConfig"
+    },
+    "rules": {
+      "items": {
+        "$ref": "#/$defs/Rule"
+      },
+      "title": "Rules",
+      "type": "array"
+    },
+    "schema_version": {
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "sources": {
+      "items": {
+        "$ref": "#/$defs/Source"
+      },
+      "title": "Sources",
+      "type": "array"
+    },
+    "timeline": {
+      "items": {
+        "$ref": "#/$defs/TimelineItem"
+      },
+      "title": "Timeline",
+      "type": "array"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "waves": {
+      "items": {
+        "$ref": "#/$defs/Wave"
+      },
+      "title": "Waves",
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema_version",
+    "policy_version",
+    "title",
+    "license",
+    "issued_at",
+    "expires_at",
+    "changelog",
+    "sources",
+    "profiles",
+    "deadlines",
+    "algorithms",
+    "rules",
+    "remediations",
+    "risk",
+    "mappings"
+  ],
+  "title": "PolicyBundle",
+  "type": "object"
+}
