@@ -20,7 +20,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  COMPOSE: docker compose -f lab/docker-compose.yml --profile scan
+  LAB: docker compose -f lab/docker-compose.yml
+  # The scanner is in the "scan" profile, so `up` leaves it alone.
+  SCANNER: docker compose -f lab/docker-compose.yml --profile scan run --rm
 
 jobs:
   lab:
@@ -32,18 +34,18 @@ jobs:
           persist-credentials: false
 
       - name: Build the lab images
-        run: $COMPOSE build
+        run: $LAB --profile scan build
 
       - name: Start the lab
         run: |
-          $COMPOSE up -d
+          $LAB up -d
           sleep 10
-          $COMPOSE ps -a --format '{{.Service}}\t{{.State}}\t{{.Status}}'
+          $LAB ps -a --format '{{.Service}}\t{{.State}}\t{{.Status}}'
 
       - name: Every server is running
         run: |
-          stopped=$($COMPOSE ps -a --format '{{.Service}} {{.State}}' \
-            | awk '$1 != "pki" && $1 != "scanner" && $2 != "running"')
+          stopped=$($LAB ps -a --format '{{.Service}} {{.State}}' \
+            | awk '$1 != "pki" && $2 != "running"')
           if [ -n "$stopped" ]; then
             echo "::error::lab services not running: $(echo "$stopped" | tr '\n' ' ')"
             exit 1
@@ -59,12 +61,12 @@ jobs:
 
       # The scanner runs as the runner's own user, so the reports it writes are readable here.
       - name: Wait for the servers to accept connections
-        run: $COMPOSE run --rm --user "$(id -u):$(id -g)" -e SPEKTRI_HOME=/tmp/spektri scanner python /lab/wait_ready.py
+        run: $SCANNER --user "$(id -u):$(id -g)" scanner python /lab/wait_ready.py
 
       - name: Scan the lab
         run: |
           mkdir -p lab/out
-          $COMPOSE run --rm --user "$(id -u):$(id -g)" -e SPEKTRI_HOME=/tmp/spektri scanner
+          $SCANNER --user "$(id -u):$(id -g)" scanner
 
       - name: No packet left the lab
         run: |
@@ -102,8 +104,8 @@ jobs:
 
       - name: Server logs
         if: failure()
-        run: $COMPOSE logs --no-color --tail 100
+        run: $LAB logs --no-color --tail 100
 
       - name: Tear down
         if: always()
-        run: $COMPOSE down -v
+        run: $LAB --profile scan down -v

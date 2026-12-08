@@ -152,9 +152,11 @@ services:
         USER spektri
         WORKDIR /home/spektri
     profiles: [scan]
-    command: >
-      sh -c "spektri scan network --scope /lab/scope.yaml --assets /lab/assets.yaml
-             --report /out/lab-report.html --json /out/lab-report.json"
+    command: [spektri, scan, network, --scope, /lab/scope.yaml, --assets, /lab/assets.yaml,
+              --report, /out/lab-report.html, --json, /out/lab-report.json]
+    # Any --user works: the database goes to /tmp, and /lab is readable by everyone.
+    environment: {SPEKTRI_HOME: /tmp/spektri}
+    working_dir: /lab
     volumes: [./:/lab:ro, ./out:/out]
     networks: {lab: {ipv4_address: 172.30.0.100}}
 
