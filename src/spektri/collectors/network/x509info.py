@@ -11,6 +11,8 @@ from __future__ import annotations
 import os
 import ssl
 import warnings
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -21,6 +23,7 @@ from cryptography import x509
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import dsa, ec, ed448, ed25519, rsa
+from cryptography.utils import CryptographyDeprecationWarning
 
 from spektri.core.errors import ParseError
 from spektri.core.redact import redact_name
@@ -136,9 +139,23 @@ def _covers(host: str | None, names: list[str]) -> bool | None:
     return False
 
 
+@contextmanager
+def lenient() -> Iterator[None]:
+    """Silence cryptography's warnings about certificates that bend RFC 5280.
+
+    Real certificates do (distro trust stores ship roots with negative serial numbers), and
+    ``cryptography`` warns on stderr when it meets one, often lazily on first access. Spektri
+    observes such certificates; it must not spray library warnings at the operator.
+    """
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", CryptographyDeprecationWarning)
+        yield
+
+
 def load_der(der: bytes) -> x509.Certificate:
     try:
-        return x509.load_der_x509_certificate(der)
+        with lenient():
+            return x509.load_der_x509_certificate(der)
     except ValueError as exc:
         raise ParseError(f"cannot parse certificate: {exc}") from exc
 
@@ -150,7 +167,8 @@ def describe(
     ``cryptography``, which raises ``ValueError`` for malformed ones (for example a broken
     SubjectAlternativeName); those become :class:`ParseError` like any bad server data."""
     try:
-        return _describe(cert, position, source, host)
+        with lenient():
+            return _describe(cert, position, source, host)
     except ValueError as exc:
         raise ParseError(f"cannot parse certificate #{position}: {exc}") from exc
 
@@ -218,8 +236,7 @@ def trust_store() -> tuple[dict[bytes, x509.Certificate], dict[bytes, x509.Certi
         try:
             if path.stat().st_size > MAX_CA_BUNDLE:
                 continue
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")  # some distro roots have non-positive serials
+            with lenient():
                 certs = x509.load_pem_x509_certificates(path.read_bytes())
         except (OSError, ValueError):
             continue
@@ -243,8 +260,7 @@ def _windows_store_certificates() -> list[x509.Certificate]:
             if encoding != "x509_asn":
                 continue
             try:
-                with warnings.catch_warnings():
-                    warnings.simplefilter("ignore")
+                with lenient():
                     certs.append(x509.load_der_x509_certificate(der))
             except ValueError:
                 continue
@@ -258,9 +274,10 @@ def _index(
 ) -> None:
     for cert in certs:
         try:
-            by_subject.setdefault(cert.subject.public_bytes(), cert)
-            ski = cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier)
-            by_ski.setdefault(ski.value.digest, cert)
+            with lenient():
+                by_subject.setdefault(cert.subject.public_bytes(), cert)
+                ski = cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier)
+                by_ski.setdefault(ski.value.digest, cert)
         except x509.ExtensionNotFound:
             pass
         except ValueError:

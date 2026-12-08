@@ -316,3 +316,14 @@ def test_scan_from_a_directory_the_user_cannot_read(
         locked.chmod(0o700)
     assert code == 2, out
     assert "cannot check for" in out and "internal error" not in out
+
+
+def test_unwritable_report_path_is_a_clear_error(tmp_path: Path) -> None:
+    """Found by the Docker lab: the report directory belonged to another user."""
+    scope = str(_init(tmp_path, "--target", "127.0.0.2", "--port", "9"))
+    blocker = tmp_path / "not-a-directory"
+    blocker.write_text("")
+    code, out = cli("scan", "network", "--scope", scope, "--json", str(blocker / "r.json"))
+    assert code == 2, out
+    assert "cannot write the report to" in out and "internal error" not in out
+    assert "spektri report --run" in out

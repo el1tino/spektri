@@ -276,6 +276,53 @@ def test_malformed_certificate_extension_raises_parse_error() -> None:
         x509info.describe_chain([_cert_with_malformed_san()], "aaaaaaaa.test")
 
 
+def _cert_with_negative_serial() -> bytes:
+    """A certificate whose serial number is negative, as some distro trust roots are."""
+    import datetime as dt
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "t")])
+    now = dt.datetime.now(dt.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(0x5A5A5A5A)
+        .not_valid_before(now)
+        .not_valid_after(now + dt.timedelta(days=1))
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), False)
+        .sign(key, hashes.SHA256())
+    )
+    der = cert.public_bytes(serialization.Encoding.DER)
+    positive = b"\x02\x04\x5a\x5a\x5a\x5a"
+    assert der.count(positive) == 1
+    return der.replace(positive, b"\x02\x04\xa5\xa5\xa5\xa5")  # the same length, negative
+
+
+def test_certificates_that_bend_rfc_5280_print_no_library_warnings() -> None:
+    """Found by the Docker lab: a trust-store root with a negative serial made cryptography
+    print a deprecation warning on the operator's terminal in the middle of a scan."""
+    import warnings
+
+    from spektri.collectors.network import x509info
+
+    der = _cert_with_negative_serial()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # any warning fails the test
+        try:
+            cert = x509info.load_der(der)
+            x509info.describe(cert, 0)
+            x509info._index([cert], {}, {})
+        except ParseError:
+            pass  # a future cryptography may refuse such certificates outright; also fine
+
+
 def test_windows_nameservers_are_read_from_the_registry() -> None:
     class Key:
         def __init__(self, values: dict[str, str], children: dict[str, Key] | None = None):

@@ -310,7 +310,14 @@ def _do_scan(
             store, guard, specs, loaded, effective, options, audit_log(store)
         )
         _print_outcome(outcome)
-        _write_reports(store, outcome.run, report, json_path, profiles, local)
+        try:
+            _write_reports(store, outcome.run, report, json_path, profiles, local)
+        except SpektriError as exc:
+            run_id = outcome.run.id
+            raise SpektriError(
+                f"{exc}\nThe scan itself is saved as run {run_id}; write the report again "
+                f"with: spektri report --run {run_id[:8]} -o <file>"
+            ) from exc
     console.print(f"Run {outcome.run.id}")
     if outcome.refused:
         return EXIT_SCOPE
