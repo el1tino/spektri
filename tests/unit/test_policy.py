@@ -67,7 +67,9 @@ def test_builtin_policy_verifies_with_both_signatures(loaded_policy: LoadedPolic
     assert loaded_policy.version == "2026.12.1"
     assert len(loaded_policy.verification.signers) == 2
     assert any(s.startswith("ml-dsa-65:") for s in loaded_policy.verification.signers)
-    assert any("DEVELOPMENT" in w for w in loaded_policy.warnings)
+    # The warning follows the pinned keyring, so this holds before and after the release keys.
+    warned = any("DEVELOPMENT" in w for w in loaded_policy.warnings)
+    assert warned == Keyring.pinned().development
 
 
 def test_bundle_signed_by_an_unpinned_key_is_rejected(tmp_path: Path, keys: SigningKeys) -> None:

@@ -1,16 +1,18 @@
 """Maintainer tool: policy schema, signing keys and bundle signatures.
 
-    python tools/policy_sign.py schema              # regenerate src/spektri/policy/schema.json
-    python tools/policy_sign.py keygen KEYDIR       # new Ed25519 + ML-DSA-65 keys; pins them
-    python tools/policy_sign.py sign KEYDIR BUNDLE  # write BUNDLE.minisig and BUNDLE.mldsa65.sig
-    python tools/policy_sign.py dev-resign BUNDLE   # throwaway dev keys: re-pin, re-sign (dev only)
+    python tools/policy_sign.py schema                # regenerate policy/schema.json
+    python tools/policy_sign.py keygen KEYDIR         # release keys: pin them, sign all bundles
+    python tools/policy_sign.py sign KEYDIR [BUNDLE]  # sign one bundle, or all built-in ones
+    python tools/policy_sign.py dev-resign BUNDLE     # throwaway dev keys (development only)
 
-Keep KEYDIR offline (hardware token or an encrypted volume). Private keys never enter the repo.
-Set SPEKTRI_KEY_PASSPHRASE to encrypt or decrypt the private keys.
+Keep KEYDIR offline (an encrypted USB drive or volume). Private keys never enter the repo.
+The tool asks for a passphrase that encrypts the private keys; SPEKTRI_KEY_PASSPHRASE
+supplies it without asking. See RELEASING.md for the release steps.
 """
 
 from __future__ import annotations
 
+import getpass
 import json
 import os
 import sys
@@ -33,9 +35,40 @@ DEV_NOTE = (
 )
 
 
-def passphrase() -> bytes | None:
+KEY_FILES = ("ed25519.pem", "mldsa65.pem", "ed25519.keyid")
+
+
+class ToolError(Exception):
+    """A problem the maintainer can fix; printed without a traceback."""
+
+
+def passphrase(*, confirm: bool) -> bytes | None:
+    """The private-key passphrase from SPEKTRI_KEY_PASSPHRASE, else asked for."""
     value = os.environ.get("SPEKTRI_KEY_PASSPHRASE")
-    return value.encode() if value else None
+    if value is None:
+        if not sys.stdin.isatty():
+            raise ToolError("set SPEKTRI_KEY_PASSPHRASE or run the tool in a terminal")
+        value = getpass.getpass("Passphrase for the private keys (empty for none): ")
+        if confirm and value != getpass.getpass("Same passphrase again: "):
+            raise ToolError("the passphrases do not match; nothing was written")
+    if not value:
+        print("warning: the private keys are not encrypted; keep KEYDIR on an encrypted drive")
+        return None
+    return value.encode()
+
+
+def builtin_bundles() -> list[Path]:
+    return sorted((POLICY_DIR / "bundles").glob("spektri-policy-*.yaml"))
+
+
+def load_keys(keydir: Path) -> SigningKeys:
+    missing = [name for name in KEY_FILES if not (keydir / name).is_file()]
+    if missing:
+        raise ToolError(f"{keydir} has no {', '.join(missing)}; is the key drive attached?")
+    try:
+        return SigningKeys.load(keydir, passphrase(confirm=False))
+    except (TypeError, ValueError) as exc:
+        raise ToolError(f"cannot open the private keys in {keydir}: {exc}") from exc
 
 
 def write_schema() -> None:
@@ -66,22 +99,34 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 2
     command, args = argv[0], argv[1:]
-    if command == "schema":
-        write_schema()
-    elif command == "keygen":
-        keys = SigningKeys.generate()
-        keys.save(Path(args[0]), passphrase())
-        pin(keys, development=False)
-    elif command == "sign":
-        sign(SigningKeys.load(Path(args[0]), passphrase()), Path(args[1]))
-    elif command == "dev-resign":
-        keys = SigningKeys.generate()
-        pin(keys, development=True)
-        with tempfile.TemporaryDirectory():
-            sign(keys, Path(args[0]))
-    else:
-        print(__doc__)
-        return 2
+    try:
+        if command == "schema" and not args:
+            write_schema()
+        elif command == "keygen" and len(args) == 1:
+            keydir = Path(args[0])
+            if any((keydir / name).exists() for name in KEY_FILES):
+                raise ToolError(f"{keydir} already holds keys; use an empty directory")
+            keys = SigningKeys.generate()
+            keys.save(keydir, passphrase(confirm=True))
+            print("wrote the private keys to", keydir)
+            pin(keys, development=False)
+            for bundle in builtin_bundles():
+                sign(keys, bundle)
+        elif command == "sign" and len(args) in (1, 2):
+            keys = load_keys(Path(args[0]))
+            for bundle in [Path(args[1])] if len(args) == 2 else builtin_bundles():
+                sign(keys, bundle)
+        elif command == "dev-resign" and len(args) == 1:
+            keys = SigningKeys.generate()
+            pin(keys, development=True)
+            with tempfile.TemporaryDirectory():
+                sign(keys, Path(args[0]))
+        else:
+            print(__doc__)
+            return 2
+    except ToolError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 

@@ -240,19 +240,17 @@ spektri policy import path/to/bundle.yaml
 
 > **Development keys.** The bundle in this repository is signed with throwaway
 > development keys, and Spektri shows a red warning while they are in use. Before the
-> first release, the maintainer must generate real keys on an offline machine and
-> re-sign the bundle:
+> first release, the maintainer generates the real keys offline and re-signs the
+> bundles with one command:
 >
 > ```bash
 > python tools/policy_sign.py keygen /path/to/offline/keys
 > ```
 >
-> ```bash
-> python tools/policy_sign.py sign /path/to/offline/keys src/spektri/policy/bundles/spektri-policy-2026.12.1.yaml
-> ```
->
-> `keygen` pins the new public keys in `keyring.json` and clears the development flag.
-> Private keys never enter the repository.
+> `keygen` pins the new public keys in `keyring.json`, clears the development flag and
+> signs every built-in bundle. Private keys never enter the repository.
+> [RELEASING.md](RELEASING.md) has the full steps, and `tools/release_check.py` (run by
+> CI on every release tag) fails while the development keys are pinned.
 
 ## The lab
 
@@ -260,7 +258,8 @@ spektri policy import path/to/bundle.yaml
 hybrid and classical nginx, an ML-KEM-only server, P-256 and P-384 CAs, RSA-1024 and
 SHA-1 certificates, OpenSSH 9.6 and 10, Dropbear, Postfix with STARTTLS and
 strongSwan. The network has no route out. See [lab/README.md](lab/README.md) for the
-expected result of each service and how to check for egress with tcpdump.
+expected result of each service and how to check for egress with tcpdump. The `lab`
+workflow builds it, scans it and checks both on GitHub Actions.
 
 ## Development
 
@@ -270,7 +269,7 @@ python3.13 -m venv .venv
 ```
 
 ```bash
-.venv/bin/ruff check src tests tools
+.venv/bin/ruff check src tests tools lab
 ```
 
 ```bash

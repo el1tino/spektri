@@ -11,7 +11,8 @@ reporting:
 <https://github.com/el1tino/spektri/security/advisories/new>
 
 Please do not open a public issue, pull request or discussion for a suspected
-vulnerability.
+vulnerability. If the link above does not offer a form, open an issue that asks for a
+private contact and contains no details of the problem.
 
 A useful report includes:
 
@@ -26,12 +27,16 @@ need to show output.
 
 ## What to expect
 
-This is a small project maintained in the owner's own time. The aims are:
+This is a small project maintained in the owner's own time, so these are aims rather
+than guarantees:
 
 - to acknowledge a report within 5 working days;
 - to give a first assessment within 14 days;
 - to fix critical issues as fast as possible and agree a disclosure date with you,
   normally within 90 days of the report.
+
+If you have heard nothing after 10 working days, please send a reminder through the
+same report.
 
 You will be credited in the advisory unless you ask not to be.
 
@@ -73,5 +78,5 @@ or probe systems you do not have permission to test.
 
 ## Supported versions
 
-Spektri is pre-1.0. Only the latest release and the `main` branch receive security
-fixes.
+Spektri is pre-1.0. Only the latest release and the repository's default branch receive
+security fixes.

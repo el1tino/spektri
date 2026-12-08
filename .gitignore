@@ -26,7 +26,9 @@ redaction.key
 *.pem
 *.key
 !lab/pki/*.sh
+*.keyid
 keys/
+spektri-keys/
 !src/spektri/policy/keys/
 
 # Local Claude Code settings (the shared .claude/settings.json is committed)
