@@ -38,6 +38,8 @@ jobs:
 
       - name: Start the lab
         run: |
+          # Create the report directory now: if docker creates it for a bind mount, root owns it.
+          mkdir -p lab/out
           $LAB up -d
           sleep 10
           $LAB ps -a --format '{{.Service}}\t{{.State}}\t{{.Status}}'
@@ -64,9 +66,7 @@ jobs:
         run: $SCANNER --user "$(id -u):$(id -g)" scanner python /lab/wait_ready.py
 
       - name: Scan the lab
-        run: |
-          mkdir -p lab/out
-          $SCANNER --user "$(id -u):$(id -g)" scanner
+        run: $SCANNER --user "$(id -u):$(id -g)" scanner
 
       - name: No packet left the lab
         run: |
