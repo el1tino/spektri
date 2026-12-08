@@ -2,8 +2,9 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches-ignore: ["dependabot/**"]   # Dependabot branches run through their pull requests
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,15 +13,16 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-# Third-party actions are pinned to full commit SHAs (the comment names the tag).
-# Dependabot keeps the pins current; review every update before merging.
+# Third-party actions are pinned to full commit SHAs (the comment names the tag) and
+# container images to digests. Dependabot proposes updates; its commits fail the
+# authorship check by design, so apply each update in a commit of your own.
 
 jobs:
   authorship:
     # Spec: every commit is authored and committed by the owner's GitHub account.
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -33,15 +35,19 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-            range="$HEAD"
-          else
+          # A new branch (BASE is all zeros) or a force-push whose old tip is gone:
+          # check the whole history instead of a range.
+          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             range="$BASE..$HEAD"
+          else
+            range="$HEAD"
           fi
           bad=0
+          dependabot=""
           while IFS='|' read -r sha author committer; do
             if [ "$author" != "$OWNER" ]; then
               echo "::error::$sha author is '$author', expected '$OWNER'"; bad=1
+              case "$author" in dependabot*) dependabot="$sha" ;; esac
             fi
             if [ "$committer" != "$OWNER" ] && [ "$committer" != "$WEB_FLOW" ]; then
               echo "::error::$sha committer is '$committer', expected '$OWNER'"; bad=1
@@ -50,20 +56,25 @@ jobs:
           if git log --format='%B' "$range" | grep -Eiq '^co-authored-by:.*(claude|anthropic)|generated with \[?claude'; then
             echo "::error::a commit message carries an AI attribution trailer"; bad=1
           fi
+          if [ -n "$dependabot" ]; then
+            echo "::notice::Dependabot's update cannot be merged as it is. Apply it as your own commit:" \
+              "git cherry-pick $dependabot, then git commit --amend --reset-author --no-edit -S," \
+              "push, and close this pull request."
+          fi
           exit "$bad"
 
   lint:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b  # v5.3.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.13"
       - run: python -m pip install -e ".[dev]"
-      - run: ruff check src tests tools
-      - run: ruff format --check src tests tools
+      - run: ruff check src tests tools lab
+      - run: ruff format --check src tests tools lab
       - run: mypy
 
   test:
@@ -75,10 +86,10 @@ jobs:
       matrix:
         python: ["3.12", "3.13"]
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b  # v5.3.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -e ".[dev]"
@@ -91,9 +102,9 @@ jobs:
   test-openssl35:
     # Debian 13 (trixie) ships OpenSSL 3.5, so the test servers offer X25519MLKEM768.
     runs-on: ubuntu-24.04
-    container: python:3.13-slim-trixie
+    container: python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
       - run: python -c "import ssl; print(ssl.OPENSSL_VERSION); assert ssl.OPENSSL_VERSION_INFO >= (3, 5)"
@@ -104,14 +115,19 @@ jobs:
   audit:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b  # v5.3.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.13"
-      - run: python -m pip install pip-audit
-      - name: Audit runtime dependencies
+      - name: Resolve the runtime dependencies in a clean environment
         run: |
-          python -m pip install .
-          pip-audit --skip-editable --strict
+          python -m venv "$RUNNER_TEMP/runtime"
+          "$RUNNER_TEMP/runtime/bin/python" -m pip install .
+          # Spektri itself is not on PyPI, so audit only what it pulls in.
+          "$RUNNER_TEMP/runtime/bin/python" -m pip freeze --exclude spektri > "$RUNNER_TEMP/runtime.txt"
+          cat "$RUNNER_TEMP/runtime.txt"
+      - run: python -m pip install pip-audit==2.10.1
+      - name: Audit runtime dependencies
+        run: pip-audit --strict --no-deps --disable-pip --progress-spinner off -r "$RUNNER_TEMP/runtime.txt"

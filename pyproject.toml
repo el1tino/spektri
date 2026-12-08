@@ -109,3 +109,8 @@ packages = ["spektri"]
 [[tool.mypy.overrides]]
 module = ["spektri.cli.*"]
 disallow_untyped_decorators = false
+
+# certifi is optional: used for the trust store when the system has none.
+[[tool.mypy.overrides]]
+module = ["certifi"]
+ignore_missing_imports = true

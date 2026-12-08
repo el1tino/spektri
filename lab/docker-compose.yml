@@ -4,14 +4,17 @@
 #   docker compose -f lab/docker-compose.yml run --rm scanner
 #   docker compose -f lab/docker-compose.yml down -v
 #
-# Pin every image by digest before relying on the lab in CI (`docker buildx imagetools
-# inspect <image>` prints it). See lab/README.md for the expected results.
+# Base images are pinned by digest (the tag stays for readers). To update one, look up
+# the new digest with `docker buildx imagetools inspect <image>:<tag>` and change both.
+# .github/workflows/lab.yml runs this lab and checks lab/README.md's expected results.
+
+name: spektri-lab
 
 x-nginx-alpine: &nginx-alpine   # Alpine 3.22: nginx linked against OpenSSL 3.5 (ML-KEM)
   build:
     context: .
     dockerfile_inline: |
-      FROM alpine:3.22
+      FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
       RUN apk add --no-cache nginx gettext-envsubst && mkdir -p /run/nginx
       COPY nginx/site.conf.template /etc/nginx/site.conf.template
       CMD envsubst '$$CHAIN $$KEY $$PROTOCOLS $$GROUPS $$CIPHERS' < /etc/nginx/site.conf.template \
@@ -31,7 +34,7 @@ x-env: &tls-defaults
 
 services:
   pki:
-    image: alpine:3.22
+    image: alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
     command: sh -c "apk add --no-cache openssl >/dev/null && sh /make-pki.sh"
     volumes: [pki:/pki, ./pki/make-pki.sh:/make-pki.sh:ro]
     network_mode: none
@@ -45,7 +48,7 @@ services:
     build:
       context: .
       dockerfile_inline: |
-        FROM debian:12-slim
+        FROM debian:12-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
         RUN apt-get update && apt-get install -y --no-install-recommends nginx gettext-base \
             && rm -rf /var/lib/apt/lists/* && rm -f /etc/nginx/sites-enabled/default
         COPY nginx/site.conf.template /etc/nginx/site.conf.template
@@ -87,7 +90,7 @@ services:
     build:
       context: .
       dockerfile_inline: |
-        FROM ubuntu:24.04
+        FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
         RUN apt-get update && apt-get install -y --no-install-recommends openssh-server \
             && rm -rf /var/lib/apt/lists/* && mkdir -p /run/sshd && ssh-keygen -A
         CMD ["/usr/sbin/sshd", "-D", "-e"]
@@ -97,7 +100,7 @@ services:
     build:
       context: .
       dockerfile_inline: |
-        FROM alpine:3.22
+        FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
         RUN apk add --no-cache openssh-server && ssh-keygen -A
         CMD ["/usr/sbin/sshd", "-D", "-e"]
     networks: {lab: {ipv4_address: 172.30.0.21}}
@@ -106,7 +109,7 @@ services:
     build:
       context: .
       dockerfile_inline: |
-        FROM debian:11-slim
+        FROM debian:11-slim@sha256:e5b6442dd2e9684cf5e87d8338b5968f3b348636fc0be6d7850a381e3731a2bd
         RUN apt-get update && apt-get install -y --no-install-recommends dropbear-bin \
             && rm -rf /var/lib/apt/lists/* && mkdir -p /etc/dropbear
         CMD ["dropbear", "-F", "-E", "-R", "-p", "22"]
@@ -116,7 +119,7 @@ services:
     build:
       context: .
       dockerfile_inline: |
-        FROM alpine:3.22
+        FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
         RUN apk add --no-cache postfix && postconf -e 'smtpd_tls_security_level=may' \
             'smtpd_tls_cert_file=/pki/server-chain.pem' 'smtpd_tls_key_file=/pki/server.key' \
             'inet_interfaces=all' 'maillog_file=/dev/stdout' 'myhostname=mail.lab'
@@ -129,7 +132,7 @@ services:
     build:
       context: .
       dockerfile_inline: |
-        FROM alpine:3.22
+        FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
         RUN apk add --no-cache strongswan
         CMD ["ipsec", "start", "--nofork"]
     cap_add: [NET_ADMIN]
@@ -139,7 +142,7 @@ services:
     build:
       context: ..
       dockerfile_inline: |
-        FROM python:3.13-slim
+        FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
         RUN useradd --create-home spektri
         COPY . /src
         RUN pip install --no-cache-dir /src
@@ -155,6 +158,8 @@ services:
 networks:
   lab:
     internal: true      # no route to the internet: probes cannot leave the lab
+    driver_opts:
+      com.docker.network.bridge.name: spektri-lab0   # a fixed name for the egress capture
     ipam:
       config: [{subnet: 172.30.0.0/24}]
 

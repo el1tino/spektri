@@ -1,0 +1,109 @@
+name: lab
+
+# Runs the real server software in lab/docker-compose.yml on an internal Docker network
+# (no route out), scans it with Spektri, checks the report against the expected results
+# in lab/README.md and proves with a packet capture that no probe left the lab.
+
+on:
+  push:
+    branches-ignore: ["dependabot/**"]
+    paths: ["lab/**", "src/**", "pyproject.toml", ".github/workflows/lab.yml"]
+  pull_request:
+    paths: ["lab/**", "src/**", "pyproject.toml", ".github/workflows/lab.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  COMPOSE: docker compose -f lab/docker-compose.yml --profile scan
+
+jobs:
+  lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the lab images
+        run: $COMPOSE build
+
+      - name: Start the lab
+        run: |
+          $COMPOSE up -d
+          sleep 10
+          $COMPOSE ps -a --format '{{.Service}}\t{{.State}}\t{{.Status}}'
+
+      - name: Every server is running
+        run: |
+          stopped=$($COMPOSE ps -a --format '{{.Service}} {{.State}}' \
+            | awk '$1 != "pki" && $1 != "scanner" && $2 != "running"')
+          if [ -n "$stopped" ]; then
+            echo "::error::lab services not running: $(echo "$stopped" | tr '\n' ' ')"
+            exit 1
+          fi
+
+      - name: Start a packet capture on the lab bridge
+        run: |
+          command -v tcpdump >/dev/null || { sudo apt-get update -q && sudo apt-get install -yq tcpdump; }
+          sudo tcpdump -Z root -i spektri-lab0 -nn -U -w "$RUNNER_TEMP/scanner.pcap" 'ip and src host 172.30.0.100' \
+            > "$RUNNER_TEMP/tcpdump.log" 2>&1 &
+          sleep 3
+          cat "$RUNNER_TEMP/tcpdump.log"
+
+      # The scanner runs as the runner's own user, so the reports it writes are readable here.
+      - name: Wait for the servers to accept connections
+        run: $COMPOSE run --rm --user "$(id -u):$(id -g)" -e SPEKTRI_HOME=/tmp/spektri scanner python /lab/wait_ready.py
+
+      - name: Scan the lab
+        run: |
+          mkdir -p lab/out
+          $COMPOSE run --rm --user "$(id -u):$(id -g)" -e SPEKTRI_HOME=/tmp/spektri scanner
+
+      - name: No packet left the lab
+        run: |
+          sleep 2
+          sudo pkill -INT tcpdump || true
+          sleep 2
+          total=$(sudo tcpdump -nn -r "$RUNNER_TEMP/scanner.pcap" 2>/dev/null | wc -l)
+          outside=$(sudo tcpdump -nn -r "$RUNNER_TEMP/scanner.pcap" 'not dst net 172.30.0.0/24' 2>/dev/null | wc -l)
+          echo "packets from the scanner: $total; to addresses outside the lab: $outside"
+          if [ "$total" -eq 0 ]; then
+            echo "::error::the capture saw no scanner traffic, so it proves nothing"; exit 1
+          fi
+          if [ "$outside" -ne 0 ]; then
+            sudo tcpdump -nn -r "$RUNNER_TEMP/scanner.pcap" 'not dst net 172.30.0.0/24' | head -50
+            echo "::error::the scanner sent $outside packet(s) outside the lab"; exit 1
+          fi
+
+      - name: Check the report against lab/README.md
+        run: python3 lab/check_results.py lab/out/lab-report.json
+
+      - name: Report summary
+        if: always()
+        run: |
+          [ -f lab/out/lab-report.json ] || exit 0
+          python3 - <<'EOF'
+          import json
+          r = json.load(open("lab/out/lab-report.json"))
+          for i in r["inventory"]:
+              print(i["location"], "negotiated:", i["negotiated_group"],
+                    "groups:", [g["name"] for g in i["groups"]],
+                    "kex:", [k["name"] for k in i["kex"]], "software:", i["software"])
+          for c in r["coverage"]:
+              print("coverage", c["location"], c["status"], c["detail"])
+          EOF
+
+      - name: Server logs
+        if: failure()
+        run: $COMPOSE logs --no-color --tail 100
+
+      - name: Tear down
+        if: always()
+        run: $COMPOSE down -v
