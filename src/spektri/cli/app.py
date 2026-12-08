@@ -1,0 +1,904 @@
+"""The ``spektri`` command line (spec 8.1).
+
+Exit codes: 0 no findings at or above ``--fail-on``; 1 findings at or above it;
+2 error; 3 scope violation (a target was refused, or the scope file is invalid).
+"""
+
+from __future__ import annotations
+
+import csv
+import os
+from datetime import UTC, date, datetime
+from enum import StrEnum
+from pathlib import Path
+from typing import Annotated
+
+import typer
+import yaml
+from rich.table import Table
+
+from spektri import __version__
+from spektri.cli import wizard
+from spektri.cli.common import (
+    DEFAULT_ASSETS,
+    DEFAULT_SCOPE,
+    PRIORITY_STYLE,
+    STATUS_STYLE,
+    audit_log,
+    cli_errors,
+    console,
+    default_if_exists,
+    err,
+    load_policy,
+    open_store,
+    print_policy_warnings,
+    refuse_root,
+    settings,
+)
+from spektri.core.errors import EXIT_ERROR, EXIT_OK, EXIT_SCOPE, EXIT_THRESHOLD, SpektriError
+from spektri.core.models import FindingStatus, RiskAcceptance, ScanRun
+from spektri.core.paths import data_dir, db_path, installed_policy_dir
+from spektri.core.ratelimit import RateLimits
+from spektri.core.redact import RedactionMode, Redactor
+from spektri.core.scope import PROOF_LABEL, ScopeGuard, load_scope, parse_endpoint, scope_summary
+from spektri.core.store import Store
+from spektri.policy.loader import import_bundle, load_file
+from spektri.report.context import ReportInputs, build_context
+from spektri.report.render import render_html, render_json, write_report
+from spektri.runner import ScanOptions, ScanOutcome, run_network_scan
+
+app = typer.Typer(
+    name="spektri",
+    help="See your cryptography's spectrum, without touching it. "
+    "A local, read-only post-quantum readiness scanner.",
+    no_args_is_help=True,
+    add_completion=False,
+    pretty_exceptions_enable=False,
+    rich_markup_mode=None,
+)
+scan_app = typer.Typer(help="Scan in-scope targets.", no_args_is_help=True)
+policy_app = typer.Typer(
+    help="Inspect, verify and import signed policy bundles.", no_args_is_help=True
+)
+assets_app = typer.Typer(
+    help="Asset context: owners, criticality, data shelf life.", no_args_is_help=True
+)
+audit_app = typer.Typer(help="The tamper-evident audit log.", no_args_is_help=True)
+scope_app = typer.Typer(help="Scope files and their DNS proof.", no_args_is_help=True)
+app.add_typer(scan_app, name="scan")
+app.add_typer(policy_app, name="policy")
+app.add_typer(assets_app, name="assets")
+app.add_typer(audit_app, name="audit")
+app.add_typer(scope_app, name="scope")
+
+
+class FailOn(StrEnum):
+    P1 = "P1"
+    P2 = "P2"
+    P3 = "P3"
+    P4 = "P4"
+    NONE = "none"
+
+
+class ReportFormat(StrEnum):
+    HTML = "html"
+    JSON = "json"
+
+
+class Audience(StrEnum):
+    EXEC = "exec"
+    TECH = "tech"
+
+
+# --------------------------------------------------------------------------- options
+ScopeOpt = Annotated[Path, typer.Option("--scope", "-s", help="Scope file approving the targets.")]
+ProfileOpt = Annotated[
+    list[str] | None,
+    typer.Option(
+        "--profile", "-p", help="Policy profile(s) to apply on top of the default eu-baseline."
+    ),
+]
+AssetsOpt = Annotated[
+    Path | None, typer.Option("--assets", help="Asset context file (default: ./assets.yaml).")
+]
+LocalOpt = Annotated[
+    Path | None,
+    typer.Option(
+        "--policy-local",
+        help="Local policy overrides (stricter only; default ./policy.local.yaml).",
+    ),
+]
+DeepOpt = Annotated[
+    bool, typer.Option("--deep", help="Also enumerate classical TLS groups (more connections).")
+]
+RateOpt = Annotated[float, typer.Option("--rate", help="New connections per second (default 10).")]
+PerHostOpt = Annotated[
+    int, typer.Option("--per-host", help="Concurrent connections per host (default 1).")
+]
+TimeoutOpt = Annotated[
+    float, typer.Option("--timeout", help="Seconds per network operation (default 5).")
+]
+LoadOpt = Annotated[
+    bool,
+    typer.Option(
+        "--i-accept-load", help="Allow raising --rate or --per-host above the safe defaults."
+    ),
+]
+LargeOpt = Annotated[
+    bool, typer.Option("--confirm-large-scope", help="Allow a scope larger than a /16.")
+]
+FailOpt = Annotated[
+    FailOn,
+    typer.Option("--fail-on", help="Exit 1 if an open finding is at or above this priority."),
+]
+ReportOpt = Annotated[
+    Path | None, typer.Option("--report", "-o", help="Write an HTML report here.")
+]
+JsonOpt = Annotated[Path | None, typer.Option("--json", help="Write a JSON report here.")]
+AsOfOpt = Annotated[
+    str | None, typer.Option("--as-of", hidden=True, help="Score as of this date (YYYY-MM-DD).")
+]
+RunOpt = Annotated[
+    str | None, typer.Option("--run", help="Run id or prefix (default: the latest run).")
+]
+
+
+@app.callback()
+def _root(
+    allow_root: Annotated[
+        bool, typer.Option("--allow-root", help="Run even as root (not recommended).")
+    ] = False,
+    home: Annotated[
+        Path | None,
+        typer.Option(
+            "--home",
+            envvar="SPEKTRI_HOME",
+            help="Data directory (default: ~/.local/share/spektri).",
+        ),
+    ] = None,
+) -> None:
+    refuse_root(allow_root)
+    if home is not None:
+        os.environ["SPEKTRI_HOME"] = str(home)
+
+
+@app.command()
+def version() -> None:
+    """Show the Spektri and policy versions."""
+    console.print(f"spektri {__version__}")
+    try:
+        loaded, _ = load_policy()
+        console.print(f"policy {loaded.version} ({loaded.origin})")
+    except SpektriError as exc:
+        console.print(f"policy: unavailable ({exc})")
+
+
+# --------------------------------------------------------------------------- scanning
+def _limits(rate: float, per_host: int, timeout: float) -> RateLimits:
+    return RateLimits(rate=rate, per_host=per_host, timeout=timeout)
+
+
+def _as_of(value: str | None) -> date | None:
+    if value is None:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise SpektriError(f"--as-of must be YYYY-MM-DD, not {value!r}") from exc
+
+
+def _threshold_hit(outcome: ScanOutcome, fail_on: FailOn) -> bool:
+    if fail_on is FailOn.NONE:
+        return False
+    limit = int(fail_on.value[1])
+    return any(
+        f.status is FindingStatus.OPEN and int(f.priority.value[1]) <= limit
+        for f in outcome.findings
+    )
+
+
+def _print_outcome(outcome: ScanOutcome) -> None:
+    counts = outcome.counts
+    ok = sum(1 for c in outcome.coverage if c.status == "ok")
+    failed = [c for c in outcome.coverage if c.status not in ("ok", "refused")]
+    console.print(
+        f"\n[bold]Readiness {outcome.readiness.percent:.0f}%[/]  "
+        + "  ".join(f"[{PRIORITY_STYLE[p]}]{p} {n}[/]" for p, n in counts.items())
+        + f"   endpoints {ok} scanned, {len(failed)} unreachable, {len(outcome.refused)} refused"
+        f"   connections {outcome.connections}"
+    )
+    open_findings = [f for f in outcome.findings if f.status is FindingStatus.OPEN]
+    if open_findings:
+        table = Table(show_header=True, header_style="bold", box=None, pad_edge=False)
+        for col in ("Prio", "Score", "Location", "Finding", "Observed", "Deadline"):
+            table.add_column(col)
+        for f in open_findings[:15]:
+            table.add_row(
+                f"[{PRIORITY_STYLE[f.priority.value]}]{f.priority.value}[/]",
+                str(f.score),
+                f.location,
+                f.title,
+                f.observed_value,
+                f.deadline.isoformat() if f.deadline else "",
+            )
+        console.print(table)
+        if len(open_findings) > 15:
+            console.print(f"... and {len(open_findings) - 15} more (see the report)")
+    for target, reason in outcome.refused:
+        err.print(f"[red]refused[/] {target}: {reason}", soft_wrap=True)
+    for c in failed:
+        err.print(f"[yellow]{c.status}[/] {c.location} ({c.collector}): {c.detail}", soft_wrap=True)
+
+
+def _write_reports(
+    store: Store,
+    run: ScanRun,
+    html: Path | None,
+    json_path: Path | None,
+    profiles: list[str] | None,
+    local: Path | None,
+) -> None:
+    if not html and not json_path:
+        return
+    loaded, effective = load_policy(profiles or run.profiles, local)
+    ctx = build_context(
+        ReportInputs.from_store(store, run),
+        loaded,
+        effective,
+        Redactor(RedactionMode.STANDARD),
+        "tech",
+    )
+    if html:
+        write_report(render_html(ctx), html)
+        console.print(f"HTML report: {html}")
+    if json_path:
+        write_report(render_json(ctx), json_path)
+        console.print(f"JSON report: {json_path}")
+
+
+def _do_scan(
+    scope_path: Path,
+    targets: list[str],
+    *,
+    profiles: list[str] | None,
+    assets: Path | None,
+    local: Path | None,
+    deep: bool,
+    limits: RateLimits,
+    accept_load: bool,
+    confirm_large: bool,
+    fail_on: FailOn,
+    report: Path | None,
+    json_path: Path | None,
+    as_of: date | None,
+) -> int:
+    scope = load_scope(scope_path)
+    guard = ScopeGuard(scope, today=as_of, confirm_large_scope=confirm_large)
+    specs = [parse_endpoint(t) for t in targets] if targets else guard.planned_targets()
+    if not specs:
+        raise SpektriError(f"{scope_path} lists no targets")
+    loaded, effective = load_policy(profiles, local)
+    print_policy_warnings(loaded)
+    cfg = settings()
+    options = ScanOptions(
+        limits=limits,
+        accept_load=accept_load,
+        deep=deep,
+        profiles=effective.profile_ids,
+        assets_path=default_if_exists(assets, DEFAULT_ASSETS),
+        allow_third_party=cfg.plugins.allow_third_party,
+        keep_runs=cfg.keep_runs,
+        as_of=as_of,
+    )
+    console.print(
+        f"Scanning {len(specs)} target(s) under scope '{scope.name}' "
+        f"(sha256 {guard.scope_sha256[:16]}…), policy {loaded.version}"
+    )
+    with open_store() as store:
+        outcome = run_network_scan(
+            store, guard, specs, loaded, effective, options, audit_log(store)
+        )
+        _print_outcome(outcome)
+        _write_reports(store, outcome.run, report, json_path, profiles, local)
+    console.print(f"Run {outcome.run.id}")
+    if outcome.refused:
+        return EXIT_SCOPE
+    if outcome.coverage and not any(c.status == "ok" for c in outcome.coverage):
+        err.print("[bold red]error:[/] no target could be scanned")
+        return EXIT_ERROR
+    return EXIT_THRESHOLD if _threshold_hit(outcome, fail_on) else EXIT_OK
+
+
+@scan_app.command("network")
+@cli_errors
+def scan_network(
+    scope: ScopeOpt = DEFAULT_SCOPE,
+    target: Annotated[
+        list[str] | None,
+        typer.Option("--target", "-t", help="Scan only these targets (each must be in scope)."),
+    ] = None,
+    profile: ProfileOpt = None,
+    assets: AssetsOpt = None,
+    policy_local: LocalOpt = None,
+    deep: DeepOpt = False,
+    rate: RateOpt = 10.0,
+    per_host: PerHostOpt = 1,
+    timeout: TimeoutOpt = 5.0,
+    i_accept_load: LoadOpt = False,
+    confirm_large_scope: LargeOpt = False,
+    fail_on: FailOpt = FailOn.NONE,
+    report: ReportOpt = None,
+    json_out: JsonOpt = None,
+    as_of: AsOfOpt = None,
+) -> None:
+    """Probe TLS, STARTTLS and SSH endpoints in the scope file (handshake only)."""
+    code = _do_scan(
+        scope,
+        target or [],
+        profiles=profile,
+        assets=assets,
+        local=policy_local,
+        deep=deep,
+        limits=_limits(rate, per_host, timeout),
+        accept_load=i_accept_load,
+        confirm_large=confirm_large_scope,
+        fail_on=fail_on,
+        report=report,
+        json_path=json_out,
+        as_of=_as_of(as_of),
+    )
+    raise typer.Exit(code)
+
+
+@app.command()
+@cli_errors
+def check(
+    target: Annotated[
+        str, typer.Argument(help="HOST[:PORT] or proto://HOST:PORT; must be in scope.")
+    ],
+    scope: ScopeOpt = DEFAULT_SCOPE,
+    profile: ProfileOpt = None,
+    assets: AssetsOpt = None,
+    policy_local: LocalOpt = None,
+    deep: DeepOpt = False,
+    timeout: TimeoutOpt = 5.0,
+    fail_on: FailOpt = FailOn.NONE,
+    report: ReportOpt = None,
+    json_out: JsonOpt = None,
+    as_of: AsOfOpt = None,
+) -> None:
+    """Check one endpoint, for example after a fix."""
+    code = _do_scan(
+        scope,
+        [target],
+        profiles=profile,
+        assets=assets,
+        local=policy_local,
+        deep=deep,
+        limits=_limits(10.0, 1, timeout),
+        accept_load=False,
+        confirm_large=False,
+        fail_on=fail_on,
+        report=report,
+        json_path=json_out,
+        as_of=_as_of(as_of),
+    )
+    raise typer.Exit(code)
+
+
+# --------------------------------------------------------------------------- reports
+def _run_or_fail(store: Store, run_id: str | None) -> ScanRun:
+    run = store.get_run(run_id)
+    if run is None:
+        raise SpektriError(
+            "no finished scan run found"
+            + (f" matching {run_id!r}" if run_id else "")
+            + "; run 'spektri scan network' first"
+        )
+    return run
+
+
+@app.command()
+@cli_errors
+def report(
+    output: Annotated[
+        Path | None, typer.Option("--output", "-o", help="Output file (default: stdout).")
+    ] = None,
+    fmt: Annotated[ReportFormat, typer.Option("--format", "-f")] = ReportFormat.HTML,
+    audience: Annotated[
+        Audience, typer.Option("--audience", help="exec: summary only; tech: everything.")
+    ] = Audience.TECH,
+    redact: Annotated[
+        RedactionMode,
+        typer.Option(
+            "--redact",
+            help="share: pseudonymise hosts, IPs and names before sending the report out.",
+        ),
+    ] = RedactionMode.STANDARD,
+    run: RunOpt = None,
+    profile: ProfileOpt = None,
+    policy_local: LocalOpt = None,
+) -> None:
+    """Render a report for a stored run."""
+    with open_store() as store:
+        scan_run = _run_or_fail(store, run)
+        loaded, effective = load_policy(profile or scan_run.profiles, policy_local)
+        ctx = build_context(
+            ReportInputs.from_store(store, scan_run),
+            loaded,
+            effective,
+            Redactor.for_mode(redact),
+            audience.value,
+        )
+        audit_log(store).record(
+            "report.export",
+            scan_run.id,
+            format=fmt.value,
+            audience=audience.value,
+            redaction=redact.value,
+            output=str(output) if output else "stdout",
+        )
+    text = render_html(ctx) if fmt is ReportFormat.HTML else render_json(ctx)
+    if output:
+        write_report(text, output)
+        err.print(f"wrote {output}")
+    else:
+        typer.echo(text, nl=False)
+
+
+@app.command()
+@cli_errors
+def plan(run: RunOpt = None, profile: ProfileOpt = None) -> None:
+    """Show the migration plan: actions grouped into waves."""
+    with open_store() as store:
+        scan_run = _run_or_fail(store, run)
+        loaded, effective = load_policy(profile or scan_run.profiles)
+        ctx = build_context(
+            ReportInputs.from_store(store, scan_run), loaded, effective, Redactor(), "tech"
+        )
+    for wave in ctx["waves"]:
+        console.print(
+            f"\n[bold]Wave {wave['wave']}: {wave['title']}[/] ({wave['when']}, "
+            f"{wave['findings']} open findings)"
+        )
+        if not wave["actions"]:
+            console.print("  nothing to do")
+        for action in wave["actions"]:
+            style = PRIORITY_STYLE[action["top_priority"]]
+            where = ", ".join(action["locations"][:4])
+            more = f" +{len(action['locations']) - 4}" if len(action["locations"]) > 4 else ""
+            console.print(
+                f"  [{style}]{action['top_priority']}[/] {action['action']} "
+                f"({action['count']}): {where}{more}"
+            )
+
+
+@app.command()
+@cli_errors
+def accept(
+    finding: Annotated[str, typer.Argument(help="Finding key or id (a unique prefix is enough).")],
+    reason: Annotated[str, typer.Option("--reason", help="Why the risk is accepted.")],
+    until: Annotated[
+        str, typer.Option("--until", help="Expiry date YYYY-MM-DD (at most one year).")
+    ],
+    owner: Annotated[str, typer.Option("--owner", help="Who accepts the risk.")],
+) -> None:
+    """Record a time-limited risk acceptance for a finding."""
+    try:
+        until_date = date.fromisoformat(until)
+    except ValueError as exc:
+        raise SpektriError(f"--until must be YYYY-MM-DD, not {until!r}") from exc
+    today = datetime.now(UTC).date()
+    if until_date <= today:
+        raise SpektriError("--until must be in the future")
+    if (until_date - today).days > 366:
+        raise SpektriError("a risk acceptance may last at most one year; renew it when it expires")
+    if not reason.strip() or not owner.strip():
+        raise SpektriError("--reason and --owner must not be empty")
+    with open_store() as store:
+        found = store.find_finding(finding)
+        if found is None:
+            raise SpektriError(f"no finding matches {finding!r}")
+        store.accept(found.key, RiskAcceptance(owner=owner, reason=reason, until=until_date))
+        audit_log(store).record(
+            "risk.accept",
+            found.key,
+            owner=owner,
+            reason=reason,
+            until=until_date.isoformat(),
+            rule=found.rule_id,
+        )
+    console.print(
+        f"Accepted {found.key} ({found.title} at {found.location}) until {until_date}. "
+        "It stays in reports as 'accepted' and is re-opened when the date passes."
+    )
+
+
+@app.command()
+@cli_errors
+def purge(
+    all_runs: Annotated[
+        bool, typer.Option("--all", help="Delete every run and risk acceptance.")
+    ] = False,
+    keep: Annotated[int | None, typer.Option("--keep", help="Keep only the newest N runs.")] = None,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Do not ask for confirmation.")] = False,
+) -> None:
+    """Delete stored scan data (the audit log records the purge)."""
+    if all_runs == (keep is not None):
+        raise SpektriError("give exactly one of --all or --keep N")
+    with open_store() as store:
+        if all_runs:
+            if not yes and not typer.confirm("Delete all stored runs and acceptances?"):
+                raise typer.Exit(EXIT_OK)
+            count = len(store.list_runs())
+            store.purge_all()
+            audit_log(store).record("purge", "all", runs=count)
+            console.print(f"Deleted {count} run(s). The audit log was kept.")
+        else:
+            assert keep is not None
+            if keep < 1:
+                raise SpektriError("--keep must be at least 1")
+            removed = store.apply_retention(keep)
+            audit_log(store).record("purge", "runs", removed=removed, keep=keep)
+            console.print(f"Deleted {removed} run(s); kept the newest {keep}.")
+
+
+@app.command()
+@cli_errors
+def init(
+    directory: Annotated[
+        Path, typer.Option("--dir", help="Where to write scope.yaml and assets.yaml.")
+    ] = Path(),
+    profile: ProfileOpt = None,
+    target: Annotated[
+        list[str] | None,
+        typer.Option("--target", "-t", help="Host, IP, CIDR or HOST:PORT to put in scope."),
+    ] = None,
+    targets_csv: Annotated[
+        Path | None,
+        typer.Option(
+            "--targets-csv", help="CSV with a 'target' column (and optional owner, criticality)."
+        ),
+    ] = None,
+    port: Annotated[
+        list[int] | None, typer.Option("--port", help="Ports for hosts and CIDRs (default 443).")
+    ] = None,
+    approver: Annotated[
+        str | None, typer.Option("--approver", help="Who approved this scan.")
+    ] = None,
+    ticket: Annotated[
+        str | None, typer.Option("--ticket", help="Change or approval ticket.")
+    ] = None,
+    validity_days: Annotated[
+        int, typer.Option("--validity-days", help="Scope validity (default 30 days).")
+    ] = 30,
+    shelf_life: Annotated[
+        int | None,
+        typer.Option(
+            "--shelf-life",
+            help="How long your data must stay confidential, in years (2, 7, 10 or 25).",
+        ),
+    ] = None,
+    ot_exclude: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--ot-exclude",
+            help="OT/ICS addresses never to probe (added to the scope's exclude list).",
+        ),
+    ] = None,
+    scan: Annotated[
+        bool | None, typer.Option("--scan/--no-scan", help="Run a first scan afterwards.")
+    ] = None,
+    non_interactive: Annotated[
+        bool, typer.Option("--non-interactive", "-y", help="Never prompt.")
+    ] = False,
+    force: Annotated[bool, typer.Option("--force", help="Overwrite existing files.")] = False,
+) -> None:
+    """Set up Spektri in a few questions: profiles, targets, approval, data shelf life."""
+    answers = wizard.collect_answers(
+        profiles=profile,
+        targets=target,
+        targets_csv=targets_csv,
+        ports=port,
+        approver=approver,
+        ticket=ticket,
+        validity_days=validity_days,
+        shelf_life=shelf_life,
+        ot_exclude=ot_exclude,
+        scan=scan,
+        interactive=not non_interactive,
+    )
+    written = wizard.write_files(answers, directory, force=force)
+    for path in written:
+        console.print(f"wrote {path}")
+    wizard.print_next_steps(answers, directory)
+    if answers.scan:
+        report_path = directory / "spektri-report.html"
+        code = _do_scan(
+            directory / "scope.yaml",
+            [],
+            profiles=answers.profiles,
+            assets=directory / "assets.yaml",
+            local=None,
+            deep=False,
+            limits=RateLimits(),
+            accept_load=False,
+            confirm_large=False,
+            fail_on=FailOn.NONE,
+            report=report_path,
+            json_path=None,
+            as_of=None,
+        )
+        raise typer.Exit(code)
+
+
+# --------------------------------------------------------------------------- policy
+@policy_app.command("show")
+@cli_errors
+def policy_show(profile: ProfileOpt = None) -> None:
+    """Show the active policy, its signers and profiles."""
+    loaded, effective = load_policy(profile)
+    bundle = loaded.bundle
+    fields = loaded.verification.comment_fields()
+    console.print(f"[bold]{bundle.title}[/]")
+    console.print(f"version     {loaded.version}  ({loaded.origin})")
+    console.print(
+        f"issued      {bundle.issued_at:%Y-%m-%d}   expires {bundle.expires_at:%Y-%m-%d}"
+        + ("  [red]EXPIRED[/]" if loaded.expired else "")
+    )
+    console.print(f"sha256      {loaded.sha256}")
+    console.print(
+        f"signed by   {', '.join(loaded.verification.signers)}"
+        f"  (timestamp {fields.get('timestamp', '?')})"
+    )
+    console.print(
+        f"contents    {len(bundle.algorithms)} algorithms, {len(bundle.rules)} rules, "
+        f"{len(bundle.deadlines)} deadlines, {len(bundle.sources)} sources"
+    )
+    console.print(
+        f"threat year {effective.planning_threat_year}"
+        + (" (precautionary planning assumption)" if effective.precautionary else "")
+    )
+    console.print("\nprofiles:")
+    for p in bundle.profiles:
+        mark = "*" if p.id in effective.profile_ids else " "
+        console.print(f" {mark} {p.id:<24} {p.title}")
+    print_policy_warnings(loaded)
+
+
+@policy_app.command("verify")
+@cli_errors
+def policy_verify(
+    bundle: Annotated[
+        Path | None, typer.Argument(help="Bundle to verify (default: the active one).")
+    ] = None,
+) -> None:
+    """Check both signatures (Ed25519 and ML-DSA-65) of a policy bundle."""
+    loaded = load_file(bundle) if bundle else load_policy()[0]
+    console.print(f"OK  {loaded.version}  sha256 {loaded.sha256}")
+    console.print(f"    signers: {', '.join(loaded.verification.signers)}")
+    console.print(f"    trusted comment: {loaded.verification.trusted_comment}")
+    print_policy_warnings(loaded)
+
+
+@policy_app.command("explain")
+@cli_errors
+def policy_explain(
+    item: Annotated[str, typer.Argument(help="A rule id (SPK-...) or an algorithm id.")],
+    profile: ProfileOpt = None,
+) -> None:
+    """Explain a rule or algorithm: what it matches, why, deadlines and sources."""
+    _, effective = load_policy(profile)
+    bundle = effective.bundle
+    rule = next((r for r in bundle.rules if r.id.lower() == item.lower()), None)
+    if rule is not None:
+        rem = next((r for r in bundle.remediations if r.id == rule.remediation), None)
+        refs = bundle.mappings.rules.get(rule.id, [])
+        console.print(f"[bold]{rule.id}[/] {rule.title}\n{rule.description}\n")
+        console.print(
+            yaml.safe_dump(
+                {
+                    "match": rule.match.model_dump(
+                        mode="json", exclude_none=True, exclude_defaults=True
+                    )
+                },
+                sort_keys=False,
+            )
+        )
+        for dl_id in rule.deadlines:
+            dl = effective.deadline(dl_id)
+            console.print(
+                f"deadline {dl.date}{' (hard)' if dl.hard else ''}: {dl.title} [{dl.source}]"
+            )
+        if rem:
+            console.print(f"\nremediation: {rem.title}. {rem.summary}")
+            for i, step in enumerate(rem.steps, 1):
+                console.print(f"  {i}. {step}")
+            console.print(f"  verify: {rem.verify}")
+        for ref in refs:
+            r = bundle.mappings.references.get(ref)
+            if r:
+                console.print(f"maps to {r.regulation}: {r.title}")
+        return
+    alg = next((a for a in bundle.algorithms if a.id.lower() == item.lower()), None)
+    if alg is None:
+        raise SpektriError(f"no rule or algorithm called {item!r}")
+    status = effective.status(alg.id)
+    console.print(f"[bold]{alg.id}[/] status [{STATUS_STYLE.get(status, '')}]{status}[/]")
+    console.print(yaml.safe_dump(alg.model_dump(mode="json", exclude_none=True), sort_keys=False))
+
+
+@policy_app.command("import")
+@cli_errors
+def policy_import(
+    bundle: Annotated[
+        Path, typer.Argument(help="Bundle YAML; its .minisig and .mldsa65.sig must sit next to it.")
+    ],
+    allow_expired: Annotated[
+        bool,
+        typer.Option("--allow-expired", help="Accept an expired bundle (air-gapped sites only)."),
+    ] = False,
+) -> None:
+    """Import a signed policy bundle (for air-gapped sites or manual updates)."""
+    loaded = import_bundle(bundle, installed_policy_dir(), allow_expired=allow_expired)
+    with open_store() as store:
+        audit_log(store).record(
+            "policy.import",
+            loaded.version,
+            sha256=loaded.sha256,
+            signers=loaded.verification.signers,
+        )
+    console.print(f"Imported policy {loaded.version} (sha256 {loaded.sha256}).")
+    print_policy_warnings(loaded)
+
+
+@policy_app.command("update")
+@cli_errors
+def policy_update() -> None:
+    """Online updates are opt-in and not configured in this build."""
+    console.print(
+        "Spektri does not contact any server by default, and online policy updates are not "
+        "configured in this build.\nDownload a bundle with its two signature files from the "
+        "project's releases, then run:\n  spektri policy import spektri-policy-<version>.yaml"
+    )
+
+
+# --------------------------------------------------------------------------- assets
+@assets_app.command("show")
+@cli_errors
+def assets_show(run: RunOpt = None) -> None:
+    """List the assets of a run with their scores."""
+    with open_store() as store:
+        scan_run = _run_or_fail(store, run)
+        assets = store.get_assets(scan_run.id)
+        scores = store.get_run_summary(scan_run.id).get("asset_scores", {})
+    table = Table(box=None, header_style="bold")
+    for col in ("Score", "Asset", "Type", "Owner", "Criticality", "Exposure", "Shelf life"):
+        table.add_column(col)
+    for a in sorted(assets, key=lambda a: -scores.get(a.id, 0)):
+        table.add_row(
+            str(scores.get(a.id, 0)),
+            a.name,
+            a.type.value,
+            a.owner or "-",
+            a.criticality.value,
+            a.exposure.value,
+            f"{a.data_shelf_life_years:g} y",
+        )
+    console.print(table)
+
+
+@assets_app.command("import")
+@cli_errors
+def assets_import(
+    csv_file: Annotated[
+        Path,
+        typer.Argument(
+            help="CSV with columns name, match, owner, criticality, "
+            "upgradability, data_shelf_life_years, dora_cif."
+        ),
+    ],
+    output: Annotated[Path, typer.Option("--output", "-o")] = DEFAULT_ASSETS,
+    force: Annotated[bool, typer.Option("--force")] = False,
+) -> None:
+    """Convert a CSV asset list (for example from a CMDB export) into assets.yaml."""
+    from spektri.core.assets import (  # noqa: PLC0415
+        AssetEntry,
+        AssetsFile,
+        dump_assets,
+        load_assets,
+    )
+
+    existing = load_assets(output) if output.exists() and not force else AssetsFile()
+    with csv_file.open(newline="", encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh))
+    for row in rows:
+        data = {k.strip(): v.strip() for k, v in row.items() if k and v and v.strip()}
+        if "match" in data:
+            data["match"] = [
+                m.strip() for m in data["match"].replace(";", ",").split(",") if m.strip()
+            ]
+        if "tags" in data:
+            data["tags"] = [t.strip() for t in data["tags"].split(",") if t.strip()]
+        for flag in ("dora_cif", "nis2_scope"):
+            if flag in data:
+                data[flag] = data[flag].lower() in ("1", "true", "yes", "y")
+        try:
+            existing.assets.append(AssetEntry.model_validate(data))
+        except ValueError as exc:
+            raise SpektriError(f"row {data.get('name', '?')!r}: {exc}") from exc
+    output.write_text(dump_assets(existing), encoding="utf-8")
+    console.print(f"wrote {len(rows)} asset(s) to {output}")
+
+
+# --------------------------------------------------------------------------- audit
+@audit_app.command("show")
+@cli_errors
+def audit_show(limit: Annotated[int, typer.Option("--limit", "-n")] = 50) -> None:
+    """Show the newest audit events."""
+    with open_store() as store:
+        events = audit_log(store).events()
+    for e in events[-limit:]:
+        details = ", ".join(f"{k}={v}" for k, v in e.details.items())
+        console.print(
+            f"{e.ts:%Y-%m-%d %H:%M:%S} {e.actor:<12} {e.action:<16} {e.target} {details}",
+            soft_wrap=True,
+        )
+
+
+@audit_app.command("verify")
+@cli_errors
+def audit_verify() -> None:
+    """Check the audit log's hash chain for tampering."""
+    with open_store() as store:
+        ok, message = audit_log(store).verify()
+    if ok:
+        console.print(f"OK  {message}")
+    else:
+        err.print(f"[bold red]TAMPERED[/] {message}")
+        raise typer.Exit(EXIT_ERROR)
+
+
+# --------------------------------------------------------------------------- scope
+@scope_app.command("hash")
+@cli_errors
+def scope_hash(scope: ScopeOpt = DEFAULT_SCOPE) -> None:
+    """Print the scope hash and the DNS TXT record that proves domain control."""
+    loaded = load_scope(scope)
+    digest = loaded.sha256()
+    console.print(digest)
+    domains = sorted({h.lstrip("*.").split(":")[0] for h in loaded.targets.hosts if "." in h})
+    for domain in domains:
+        err.print(f'{PROOF_LABEL}.{domain}. IN TXT "spektri-scope={digest}"')
+
+
+@scope_app.command("show")
+@cli_errors
+def scope_show(scope: ScopeOpt = DEFAULT_SCOPE) -> None:
+    """Validate a scope file and list the targets it would scan."""
+    loaded = load_scope(scope)
+    guard = ScopeGuard(loaded)
+    for key, value in scope_summary(loaded).items():
+        console.print(f"{key:<12} {value}")
+    specs = guard.planned_targets()
+    console.print(f"\n{len(specs)} planned endpoint(s):")
+    for spec in specs[:50]:
+        console.print(f"  {spec.protocol or 'auto'}://{spec.host}:{spec.port}")
+    if len(specs) > 50:
+        console.print(f"  ... and {len(specs) - 50} more")
+
+
+@app.command("where")
+def where() -> None:
+    """Show where Spektri keeps its data."""
+    console.print(f"data      {data_dir()}")
+    console.print(f"database  {db_path()}")
+    console.print(f"policies  {installed_policy_dir()}")
+
+
+def main() -> None:
+    app()
+
+
+if __name__ == "__main__":
+    main()

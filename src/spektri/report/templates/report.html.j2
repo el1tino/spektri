@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{ csp }}">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="spektri {{ r.tool.version }}">
+<title>Spektri PQC readiness report · {{ r.run.as_of }}</title>
+<style>{{ css | safe }}</style>
+</head>
+<body>
+<main>
+{% set tech = r.audience == "tech" %}
+{% set s = r.summary %}
+<header>
+  <h1>Post-quantum readiness report</h1>
+  <p class="meta">
+    Run <span class="mono">{{ r.run.id }}</span> · as of {{ r.run.as_of }} · finished {{ r.run.finished_at or "—" }} ({{ r.run.status }})
+    · policy <span class="mono">{{ r.policy.version }}</span> · profiles {{ r.policy.profiles | join(", ") }}
+    · {{ "executive" if not tech else "technical" }} view{% if r.redaction == "share" %} · share-redacted{% endif %}
+  </p>
+</header>
+
+{% for warning in r.policy.warnings %}
+<div class="banner{% if 'development' in warning | lower %} dev{% endif %}">{{ warning }}</div>
+{% endfor %}
+{% if r.policy.version != r.policy.rendered_with %}
+<div class="banner">Findings were scored under policy {{ r.policy.version }}; this report was rendered with policy {{ r.policy.rendered_with }}. Re-scan to apply the newer policy.</div>
+{% endif %}
+
+<section>
+  <h2>Summary</h2>
+  <div class="tiles">
+    <div class="tile">
+      <div class="v">{{ s.readiness_percent | pct }}</div>
+      <div class="l">Readiness: {{ s.ready_usages }} of {{ s.usages }} primary uses on approved or hybrid algorithms</div>
+      <div class="meter"><span class="m{{ ((s.readiness_percent / 10) | round | int) * 10 }}"></span></div>
+    </div>
+    {% for p in priorities %}
+    <div class="tile {{ p | lower }}"><div class="v">{{ s.counts[p] }}</div><div class="l">{{ p }} open findings</div></div>
+    {% endfor %}
+    <div class="tile"><div class="v">{{ s.endpoints_ok }}</div><div class="l">Endpoints scanned{% if s.endpoints_failed %}, {{ s.endpoints_failed }} not reachable{% endif %}</div></div>
+    <div class="tile"><div class="v">{{ s.assets }}</div><div class="l">Assets{% if s.accepted %} · {{ s.accepted }} accepted risks{% endif %}</div></div>
+  </div>
+  <p class="muted">P1: score 70 or more, or a hard deadline within 180 days. P2: 40–69. P3: 20–39. P4: below 20.
+  Readiness is weighted by asset criticality and counts each primary use once.</p>
+</section>
+
+{% if r.advisories %}
+<section>
+  <h2>What changed in December 2026</h2>
+  {% if r.policy.precautionary %}
+  <p>This policy uses a <strong>precautionary planning assumption</strong> (cryptographically relevant quantum computer by {{ r.policy.planning_threat_year }}).
+  It is a planning horizon chosen for prudence, not a prediction. Every item below is labelled as a fact, an advisory or a precaution.</p>
+  {% endif %}
+  {% for a in r.advisories %}
+  <div class="card">
+    <p><span class="label {{ a.label }}">{{ a.label }}</span><strong>{{ a.title }}</strong> <span class="meta">{{ a.published }}</span></p>
+    <p>{{ a.summary }}</p>
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+<section>
+  <h2>Next 90 days</h2>
+  {% if r.plan_90_days %}
+  <table>
+    <thead><tr><th>Priority</th><th>Action</th><th class="num">Findings</th><th>Where</th></tr></thead>
+    <tbody>
+    {% for a in r.plan_90_days %}
+    <tr><td><span class="badge {{ a.top_priority }}">{{ a.top_priority }}</span></td><td>{{ a.action }}</td><td class="num">{{ a.count }}</td>
+      <td class="mono">{{ a.locations[:5] | join(", ") }}{% if a.locations | length > 5 %} and {{ a.locations | length - 5 }} more{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>No wave-0 actions. Nothing needs to happen in the next 90 days under the active policy.</p>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Deadlines</h2>
+  <table class="timeline">
+    <thead><tr><th>Date</th><th>What</th><th>Source</th></tr></thead>
+    <tbody>
+    {% for t in r.timeline %}
+    <tr><td class="mono{% if t.past %} past{% endif %}">{{ t.date }}</td><td{% if t.past %} class="past"{% endif %}>{{ t.title }}</td><td class="muted">{{ t.source_title }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>Assets most at risk</h2>
+  {% if r.assets %}
+  <table>
+    <thead><tr><th>Asset</th><th>Owner</th><th>Criticality</th><th class="num">Score</th>{% for p in priorities %}<th class="num">{{ p }}</th>{% endfor %}<th>Next action</th></tr></thead>
+    <tbody>
+    {% for a in r.assets[:10] %}
+    <tr><td>{{ a.name }}{% if a.dora_cif %} <span class="label advisory">DORA CIF</span>{% endif %}</td><td>{{ a.owner or "—" }}</td><td>{{ a.criticality }}</td>
+      <td class="num">{{ a.score }}</td>{% for p in priorities %}<td class="num">{{ a.open[p] }}</td>{% endfor %}<td>{{ a.next_action or "—" }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>No assets were observed in this run.</p>
+  {% endif %}
+</section>
+
+{% if r.regulatory %}
+<section>
+  <h2>Regulatory mapping</h2>
+  <p class="muted">Where open findings touch a regulatory requirement. This is a mapping aid, not legal advice or a compliance attestation.</p>
+  <table>
+    <thead><tr><th>Regulation</th><th>Requirement</th><th class="num">Open findings</th><th class="num">P1</th></tr></thead>
+    <tbody>
+    {% for ref in r.regulatory %}
+    <tr><td>{{ ref.regulation }}</td><td>{{ ref.title }}</td><td class="num">{{ ref.open_findings }}</td><td class="num">{{ ref.P1 }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{% if tech %}
+<section>
+  <h2>Findings</h2>
+  {% for f in r.findings %}
+  <div class="finding">
+    <h3><span class="badge {{ f.priority }}">{{ f.priority }} · {{ f.score }}</span> {{ f.title }}</h3>
+    <p class="meta"><span class="mono">{{ f.location }}</span> · {{ f.asset }} · rule <span class="mono">{{ f.rule_id }}</span> · observed <span class="mono">{{ f.observed_value }}</span>
+      · use {{ f.use }} · wave {{ f.wave }} · first seen {{ f.first_seen[:10] }}{% if f.status != "open" %} · <strong>{{ f.status }}</strong>{% endif %}</p>
+    <p class="factors">V <b>{{ f.factors.V }}</b> · M <b>{{ f.factors.M }}</b> (x={{ f.factors.x }}, y={{ f.factors.y }}, z={{ f.factors.z }}) · E <b>{{ f.factors.E }}</b>
+      · U <b>{{ f.factors.U }}</b> · D <b>{{ f.factors.D }}</b> · C <b>{{ f.factors.C }}</b>
+      {% if f.deadline %} · deadline {{ f.deadline }}{% if f.deadline_hard %} (hard){% endif %}: {{ f.deadline_title }}{% endif %}</p>
+    <p>{{ f.evidence }}</p>
+    {% if f.risk_acceptance %}
+    <p class="muted">Risk accepted by {{ f.risk_acceptance.owner }} until {{ f.risk_acceptance.until }}: {{ f.risk_acceptance.reason }}</p>
+    {% endif %}
+    {% if f.remediation %}
+    <p><strong>{{ f.remediation.title }}.</strong> {{ f.remediation.summary }}</p>
+    <ol class="steps">{% for step in f.remediation.steps %}<li>{{ step }}</li>{% endfor %}</ol>
+    <p>Verify: <code>{{ f.remediation.verify }}</code></p>
+    {% endif %}
+    {% if f.regulatory_refs %}<p class="muted">{% for ref in f.regulatory_refs %}{{ ref.regulation }}: {{ ref.title }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+  </div>
+  {% else %}
+  <p>No findings.</p>
+  {% endfor %}
+</section>
+
+<section>
+  <h2>Migration waves</h2>
+  {% for w in r.waves %}
+  <h3>Wave {{ w.wave }}: {{ w.title }} <span class="meta">({{ w.when }}, {{ w.findings }} open findings)</span></h3>
+  <p class="muted">{{ w.description }}</p>
+  {% if w.actions %}
+  <ul>{% for a in w.actions %}<li><span class="badge {{ a.top_priority }}">{{ a.top_priority }}</span> {{ a.action }} ({{ a.count }})</li>{% endfor %}</ul>
+  {% endif %}
+  {% endfor %}
+</section>
+
+<section>
+  <h2>Cryptographic inventory</h2>
+  <table>
+    <thead><tr><th>Endpoint</th><th>Protocol versions</th><th>Key exchange</th><th>Primary cipher</th><th>Keys / software</th></tr></thead>
+    <tbody>
+    {% for e in r.inventory %}
+    <tr>
+      <td class="mono">{{ e.location }}<br><span class="muted">{{ e.protocol }}</span></td>
+      <td>{% for v in e.versions %}<span class="s {{ v.status | status_class }}">{{ v.name }}</span>{% if not loop.last %}, {% endif %}{% endfor %}</td>
+      <td>{% for g in e.groups + e.kex %}<span class="s {{ g.status | status_class }}">{{ g.name }}</span>{% if g.name == e.negotiated_group %} (chosen){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+      <td>{% for c in e.ciphers %}<span class="s {{ c.status | status_class }}">{{ c.name }}</span>{% if not loop.last %}, {% endif %}{% endfor %}</td>
+      <td>{% for k in e.host_keys %}<span class="s {{ k.status | status_class }}">{{ k.name }}</span>{% if not loop.last %}, {% endif %}{% endfor %}
+        {% if e.certificates %}{{ e.certificates }} certificate(s){% endif %}{% if e.software %} · {{ e.software }}{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <h3>Certificate register (DORA RTS Art. 7(4))</h3>
+  <table>
+    <thead><tr><th>Endpoint</th><th>#</th><th>Subject</th><th>Issuer</th><th>Key</th><th>Signature</th><th>Valid until</th><th>SHA-256</th></tr></thead>
+    <tbody>
+    {% for c in r.certificates %}
+    <tr><td class="mono">{{ c.location }}</td><td>{{ c.position }}{% if c.is_root %} root{% elif c.is_ca %} CA{% endif %}{% if c.source == "trust-store" %}*{% endif %}</td>
+      <td>{{ c.subject }}</td><td>{{ c.issuer }}</td><td class="s {{ c.status | status_class }}">{{ c.key }}</td>
+      <td>{{ c.signature_algorithm or "—" }}</td><td class="mono">{{ (c.not_after or "")[:10] }}{% if c.days_to_expiry is not none %} ({{ c.days_to_expiry }} d){% endif %}</td>
+      <td class="mono">{{ (c.fingerprint_sha256 or "")[:16] }}…</td></tr>
+    {% else %}
+    <tr><td colspan="8">No certificates observed.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted">* root taken from the local trust store because the server did not send it. Only public certificates were read; no private key was accessed.</p>
+</section>
+{% endif %}
+
+<section>
+  <h2>Coverage</h2>
+  <p>{{ s.endpoints_ok }} endpoint(s) scanned, {{ s.endpoints_failed }} not reachable, {{ r.scope.refused }} refused by the Scope Guard.
+  Anything not listed here was not looked at: an absence of findings is not evidence of absence.</p>
+  {% set gaps = r.coverage | rejectattr("status", "equalto", "ok") | list %}
+  {% if gaps %}
+  <table>
+    <thead><tr><th>Target</th><th>Collector</th><th>Status</th><th>Detail</th></tr></thead>
+    <tbody>
+    {% for c in gaps %}
+    <tr><td class="mono">{{ c.location }}</td><td>{{ c.collector }}</td><td>{{ c.status }}</td><td>{{ c.detail }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if tech and r.unmatched %}
+  <p>Names the policy does not classify yet (counted as unclassified, not as ready): <span class="mono">{{ r.unmatched | join(", ") }}</span></p>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Scope, policy and audit</h2>
+  <table>
+    <tbody>
+    <tr><th>Scope</th><td>{{ r.scope.name or "—" }} · approved by {{ r.scope.approver or "—" }} · ticket {{ r.scope.ticket or "—" }} · valid {{ r.scope.valid_from }} to {{ r.scope.valid_until }}</td></tr>
+    <tr><th>Scope hash</th><td class="mono">{{ r.scope.sha256 }}</td></tr>
+    <tr><th>Policy</th><td><span class="mono">{{ r.policy.version }}</span> · signed by {{ r.policy.signers | join(", ") }}</td></tr>
+    <tr><th>Policy hash</th><td class="mono">{{ r.policy.sha256 }}</td></tr>
+    <tr><th>Collectors</th><td>{{ r.run.collectors | join(", ") }} · {{ r.run.connections }} connection(s) opened, handshake only</td></tr>
+    {% if r.run.operator %}<tr><th>Operator</th><td>{{ r.run.operator }}</td></tr>{% endif %}
+    </tbody>
+  </table>
+  {% if tech %}
+  <h3>Policy changelog</h3>
+  {% for c in r.policy.changelog %}
+  <p><span class="mono">{{ c.version }}</span> ({{ c.date }})</p>
+  <ul>{% for change in c.changes %}<li>{{ change }}</li>{% endfor %}</ul>
+  {% endfor %}
+  {% endif %}
+</section>
+
+<footer>
+  Generated by spektri {{ r.tool.version }} at {{ r.generated_at }}. Spektri reads public handshake data only and changes nothing.
+  This report supports, but does not replace, your own risk assessment; it is not a certification of compliance.
+</footer>
+</main>
+</body>
+</html>

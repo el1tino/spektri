@@ -1,0 +1,24 @@
+# Asset context for the lab, so the report shows owners and criticality.
+version: 1
+defaults:
+  endpoint: {criticality: medium, data_shelf_life_years: 7}
+assets:
+- name: Payments API (hybrid)
+  match: [172.30.0.10]
+  owner: Payments team
+  criticality: critical
+  dora_cif: true
+  data_shelf_life_years: 10
+- name: Legacy portal (OpenSSL 3.0)
+  match: [172.30.0.11]
+  owner: Web team
+  criticality: high
+  upgradability: package
+- name: Branch VPN appliance
+  match: [172.30.0.40]
+  type: appliance
+- name: Jump hosts
+  match: [172.30.0.20, 172.30.0.21, 172.30.0.22]
+  owner: Infrastructure
+  criticality: high
+  upgradability: package

@@ -1,0 +1,11 @@
+# One TLS site per container; the compose file sets the variables.
+server {
+    listen 443 ssl;
+    server_name _;
+    ssl_certificate     ${CHAIN};
+    ssl_certificate_key ${KEY};
+    ssl_protocols       ${PROTOCOLS};
+    ssl_ecdh_curve      ${GROUPS};
+    ssl_ciphers         ${CIPHERS};
+    location / { return 200 "spektri lab\n"; }
+}

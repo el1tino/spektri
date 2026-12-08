@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.hypothesis/
+.coverage
+coverage.xml
+htmlcov/
+
+# Spektri data: never commit scan results, databases, reports or keys
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+spektri-report*.html
+spektri-report*.json
+lab/out/
+redaction.key
+*.pem
+*.key
+!lab/pki/*.sh
+keys/
+!src/spektri/policy/keys/
+
+# Local Claude Code settings (the shared .claude/settings.json is committed)
+.claude/settings.local.json

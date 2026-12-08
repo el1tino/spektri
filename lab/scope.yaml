@@ -1,0 +1,27 @@
+# Scope for the isolated lab network (172.30.0.0/24, no route out). Private addresses
+# need no DNS proof. Renew valid_until when it lapses.
+version: 1
+name: spektri-lab
+approver: Lab owner
+ticket: LAB-0
+valid_from: '2026-12-01'
+valid_until: '2027-11-30'
+targets:
+  hosts: []
+  cidrs: []          # listing the /24 here would scan every address in it
+  ports: [443]
+  endpoints:
+  - tls://172.30.0.10:443
+  - tls://172.30.0.11:443
+  - tls://172.30.0.12:443
+  - tls://172.30.0.13:443
+  - tls://172.30.0.14:443
+  - tls://172.30.0.15:443
+  - tls://172.30.0.16:443
+  - ssh://172.30.0.20:22
+  - ssh://172.30.0.21:22
+  - ssh://172.30.0.22:22
+  - smtp://172.30.0.30:25
+exclude:
+  hosts: []
+  cidrs: [172.30.0.100/32]   # the scanner itself

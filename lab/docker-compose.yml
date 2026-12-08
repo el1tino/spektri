@@ -1,0 +1,162 @@
+# Spektri test lab (spec 13). Everything runs on an internal network with no route out.
+#
+#   docker compose -f lab/docker-compose.yml up -d --build
+#   docker compose -f lab/docker-compose.yml run --rm scanner
+#   docker compose -f lab/docker-compose.yml down -v
+#
+# Pin every image by digest before relying on the lab in CI (`docker buildx imagetools
+# inspect <image>` prints it). See lab/README.md for the expected results.
+
+x-nginx-alpine: &nginx-alpine   # Alpine 3.22: nginx linked against OpenSSL 3.5 (ML-KEM)
+  build:
+    context: .
+    dockerfile_inline: |
+      FROM alpine:3.22
+      RUN apk add --no-cache nginx gettext-envsubst && mkdir -p /run/nginx
+      COPY nginx/site.conf.template /etc/nginx/site.conf.template
+      CMD envsubst '$$CHAIN $$KEY $$PROTOCOLS $$GROUPS $$CIPHERS' < /etc/nginx/site.conf.template \
+          > /etc/nginx/http.d/default.conf && exec nginx -g 'daemon off;'
+  volumes: [pki:/pki:ro]
+  depends_on: {pki: {condition: service_completed_successfully}}
+  read_only: false
+  cap_drop: [ALL]
+  cap_add: [CHOWN, SETUID, SETGID, NET_BIND_SERVICE]
+
+x-env: &tls-defaults
+  CHAIN: /pki/server-chain.pem
+  KEY: /pki/server.key
+  PROTOCOLS: TLSv1.2 TLSv1.3
+  GROUPS: X25519MLKEM768:X25519:prime256v1
+  CIPHERS: HIGH:!aNULL
+
+services:
+  pki:
+    image: alpine:3.22
+    command: sh -c "apk add --no-cache openssl >/dev/null && sh /make-pki.sh"
+    volumes: [pki:/pki, ./pki/make-pki.sh:/make-pki.sh:ro]
+    network_mode: none
+
+  hybrid:               # OpenSSL 3.5, prefers X25519MLKEM768
+    <<: *nginx-alpine
+    environment: *tls-defaults
+    networks: {lab: {ipv4_address: 172.30.0.10}}
+
+  classical:            # Debian 12 nginx on OpenSSL 3.0: no ML-KEM at all
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM debian:12-slim
+        RUN apt-get update && apt-get install -y --no-install-recommends nginx gettext-base \
+            && rm -rf /var/lib/apt/lists/* && rm -f /etc/nginx/sites-enabled/default
+        COPY nginx/site.conf.template /etc/nginx/site.conf.template
+        CMD envsubst '$$CHAIN $$KEY $$PROTOCOLS $$GROUPS $$CIPHERS' < /etc/nginx/site.conf.template \
+            > /etc/nginx/conf.d/lab.conf && exec nginx -g 'daemon off;'
+    volumes: [pki:/pki:ro]
+    depends_on: {pki: {condition: service_completed_successfully}}
+    environment: {<<: *tls-defaults, GROUPS: "X25519:prime256v1"}
+    networks: {lab: {ipv4_address: 172.30.0.11}}
+
+  mlkem-only:           # accepts hybrid groups only; classical clients fail the handshake
+    <<: *nginx-alpine
+    environment: {<<: *tls-defaults, PROTOCOLS: TLSv1.3, GROUPS: "X25519MLKEM768:SecP256r1MLKEM768"}
+    networks: {lab: {ipv4_address: 172.30.0.12}}
+
+  p256-ca:              # P-256 intermediate: Chrome/Edge distrust from 15 March 2027
+    <<: *nginx-alpine
+    environment: {<<: *tls-defaults, CHAIN: /pki/p256/chain.pem, KEY: /pki/p256/leaf.key}
+    networks: {lab: {ipv4_address: 172.30.0.13}}
+
+  p384-ca:              # the alternative chain: P-384 intermediate
+    <<: *nginx-alpine
+    environment: {<<: *tls-defaults, CHAIN: /pki/p384/chain.pem, KEY: /pki/p384/leaf.key}
+    networks: {lab: {ipv4_address: 172.30.0.14}}
+
+  rsa1024:              # classically weak key; needs security level 0 to load at all
+    <<: *nginx-alpine
+    environment: {<<: *tls-defaults, CHAIN: /pki/rsa1024/chain.pem, KEY: /pki/rsa1024/leaf.key,
+                  CIPHERS: "DEFAULT:@SECLEVEL=0", PROTOCOLS: "TLSv1 TLSv1.1 TLSv1.2"}
+    networks: {lab: {ipv4_address: 172.30.0.15}}
+
+  sha1:                 # SHA-1 signed leaf
+    <<: *nginx-alpine
+    environment: {<<: *tls-defaults, CHAIN: /pki/sha1/chain.pem, KEY: /pki/sha1/leaf.key,
+                  CIPHERS: "DEFAULT:@SECLEVEL=0"}
+    networks: {lab: {ipv4_address: 172.30.0.16}}
+
+  openssh-96:           # Ubuntu 24.04: OpenSSH 9.6p1, no ML-KEM
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM ubuntu:24.04
+        RUN apt-get update && apt-get install -y --no-install-recommends openssh-server \
+            && rm -rf /var/lib/apt/lists/* && mkdir -p /run/sshd && ssh-keygen -A
+        CMD ["/usr/sbin/sshd", "-D", "-e"]
+    networks: {lab: {ipv4_address: 172.30.0.20}}
+
+  openssh-10:           # Alpine 3.22: OpenSSH 10.x, mlkem768x25519-sha256 by default
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM alpine:3.22
+        RUN apk add --no-cache openssh-server && ssh-keygen -A
+        CMD ["/usr/sbin/sshd", "-D", "-e"]
+    networks: {lab: {ipv4_address: 172.30.0.21}}
+
+  dropbear-old:         # Debian 11 Dropbear 2020.81
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM debian:11-slim
+        RUN apt-get update && apt-get install -y --no-install-recommends dropbear-bin \
+            && rm -rf /var/lib/apt/lists/* && mkdir -p /etc/dropbear
+        CMD ["dropbear", "-F", "-E", "-R", "-p", "22"]
+    networks: {lab: {ipv4_address: 172.30.0.22}}
+
+  postfix:              # SMTP with STARTTLS on port 25
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM alpine:3.22
+        RUN apk add --no-cache postfix && postconf -e 'smtpd_tls_security_level=may' \
+            'smtpd_tls_cert_file=/pki/server-chain.pem' 'smtpd_tls_key_file=/pki/server.key' \
+            'inet_interfaces=all' 'maillog_file=/dev/stdout' 'myhostname=mail.lab'
+        CMD ["postfix", "start-fg"]
+    volumes: [pki:/pki:ro]
+    depends_on: {pki: {condition: service_completed_successfully}}
+    networks: {lab: {ipv4_address: 172.30.0.30}}
+
+  strongswan:           # IKEv2 responder for the v0.3 config collector and manual checks
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM alpine:3.22
+        RUN apk add --no-cache strongswan
+        CMD ["ipsec", "start", "--nofork"]
+    cap_add: [NET_ADMIN]
+    networks: {lab: {ipv4_address: 172.30.0.40}}
+
+  scanner:              # Spektri itself, as an unprivileged user, inside the lab network only
+    build:
+      context: ..
+      dockerfile_inline: |
+        FROM python:3.13-slim
+        RUN useradd --create-home spektri
+        COPY . /src
+        RUN pip install --no-cache-dir /src
+        USER spektri
+        WORKDIR /home/spektri
+    profiles: [scan]
+    command: >
+      sh -c "spektri scan network --scope /lab/scope.yaml --assets /lab/assets.yaml
+             --report /out/lab-report.html --json /out/lab-report.json"
+    volumes: [./:/lab:ro, ./out:/out]
+    networks: {lab: {ipv4_address: 172.30.0.100}}
+
+networks:
+  lab:
+    internal: true      # no route to the internet: probes cannot leave the lab
+    ipam:
+      config: [{subnet: 172.30.0.0/24}]
+
+volumes:
+  pki:

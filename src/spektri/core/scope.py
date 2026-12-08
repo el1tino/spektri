@@ -1,0 +1,468 @@
+"""Scope file and Scope Guard (spec 4.1, 7).
+
+Nothing is probed unless it matches an approved, unexpired ``scope.yaml``. Internet
+targets additionally need a DNS TXT record ``_spektri-scope.<domain>`` that contains
+the scope hash. Out-of-scope targets are refused, logged and never contacted.
+
+The guard also keeps the set of (IP, port) pairs it approved. The single network
+entry point (:mod:`spektri.core.net`) asks the guard before every connection, so a
+collector cannot reach an address the guard did not approve.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import hashlib
+import ipaddress
+import json
+import socket
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import Annotated, Any
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+from spektri.core import dnstxt
+from spektri.core.errors import ScopeFileError, ScopeViolation, TargetError
+
+LARGE_SCOPE_ADDRESSES = 2**16  # larger than a /16 needs --confirm-large-scope
+PROOF_LABEL = "_spektri-scope"
+
+PROTOCOLS = ("tls", "ssh", "smtp", "imap", "pop3", "ldap")
+DEFAULT_PROTOCOL_BY_PORT = {
+    22: "ssh",
+    25: "smtp",
+    587: "smtp",
+    110: "pop3",
+    143: "imap",
+    389: "ldap",
+}
+
+IpAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+IpNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
+
+
+def protocol_for_port(port: int) -> str:
+    return DEFAULT_PROTOCOL_BY_PORT.get(port, "tls")
+
+
+class EndpointSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    host: str
+    port: int = Field(ge=1, le=65535)
+    protocol: str | None = None
+
+    @field_validator("protocol")
+    @classmethod
+    def _known_protocol(cls, value: str | None) -> str | None:
+        if value is not None and value not in PROTOCOLS:
+            raise ValueError(f"protocol must be one of {', '.join(PROTOCOLS)}")
+        return value
+
+
+DEFAULT_PORT_BY_PROTOCOL = {
+    "tls": 443,
+    "ssh": 22,
+    "smtp": 25,
+    "imap": 143,
+    "pop3": 110,
+    "ldap": 389,
+}
+
+
+def parse_endpoint(text: str, default_port: int | None = None) -> EndpointSpec:
+    """Parse ``host``, ``host:port``, ``[v6]:port`` or ``proto://host:port``."""
+    original = text
+    protocol: str | None = None
+    text = text.strip()
+    if "://" in text:
+        protocol, text = text.split("://", 1)
+        protocol = protocol.lower()
+        if protocol not in PROTOCOLS:
+            raise TargetError(
+                f"unknown protocol in {original!r}; use one of {', '.join(PROTOCOLS)}"
+            )
+    fallback = default_port or DEFAULT_PORT_BY_PROTOCOL.get(protocol or "tls", 443)
+    port_text = ""
+    if text.startswith("["):
+        host, _, rest = text[1:].partition("]")
+        port_text = rest[1:] if rest.startswith(":") else ""
+    elif text.count(":") == 1:
+        host, port_text = text.split(":")
+    else:
+        host = text
+    if not host.strip():
+        raise TargetError(f"target {original!r} has no host")
+    try:
+        port = int(port_text) if port_text else fallback
+        return EndpointSpec(host=host.strip().rstrip(".").lower(), port=port, protocol=protocol)
+    except ValueError as exc:
+        raise TargetError(
+            f"cannot parse target {original!r}: expected HOST[:PORT] or proto://HOST:PORT"
+        ) from exc
+
+
+class Targets(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    hosts: list[str] = Field(default_factory=list)
+    cidrs: list[str] = Field(default_factory=list)
+    ports: list[Annotated[int, Field(ge=1, le=65535)]] = Field(default_factory=lambda: [443])
+    endpoints: list[EndpointSpec | str] = Field(default_factory=list)
+
+    @field_validator("cidrs")
+    @classmethod
+    def _valid_cidrs(cls, values: list[str]) -> list[str]:
+        for value in values:
+            ipaddress.ip_network(value, strict=False)
+        return values
+
+    @field_validator("hosts")
+    @classmethod
+    def _lower_hosts(cls, values: list[str]) -> list[str]:
+        return [v.strip().rstrip(".").lower() for v in values]
+
+
+class Exclusions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    hosts: list[str] = Field(default_factory=list)
+    cidrs: list[str] = Field(default_factory=list)
+
+    @field_validator("cidrs")
+    @classmethod
+    def _valid_cidrs(cls, values: list[str]) -> list[str]:
+        for value in values:
+            ipaddress.ip_network(value, strict=False)
+        return values
+
+
+class ScopeFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = 1
+    name: str
+    approver: str = Field(min_length=1)
+    ticket: str = Field(min_length=1)
+    valid_from: date
+    valid_until: date
+    targets: Targets
+    exclude: Exclusions = Field(default_factory=Exclusions)
+
+    def canonical_json(self) -> bytes:
+        data = self.model_dump(mode="json")
+        return json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+    def sha256(self) -> str:
+        return hashlib.sha256(self.canonical_json()).hexdigest()
+
+
+def load_scope(path: Path) -> ScopeFile:
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ScopeFileError(f"cannot read scope file {path}: {exc}") from exc
+    try:
+        data = yaml.safe_load(raw)
+    except yaml.YAMLError as exc:
+        raise ScopeFileError(f"scope file {path} is not valid YAML: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ScopeFileError(f"scope file {path} must be a mapping")
+    try:
+        return ScopeFile.model_validate(data)
+    except ValidationError as exc:
+        raise ScopeFileError(f"scope file {path} is invalid:\n{exc}") from exc
+
+
+def default_scope(
+    name: str,
+    approver: str,
+    ticket: str,
+    hosts: Iterable[str] = (),
+    cidrs: Iterable[str] = (),
+    ports: Iterable[int] = (443,),
+    endpoints: Iterable[str] = (),
+    validity_days: int = 30,
+    today: date | None = None,
+) -> ScopeFile:
+    start = today or datetime.now(UTC).date()
+    return ScopeFile(
+        name=name,
+        approver=approver,
+        ticket=ticket,
+        valid_from=start,
+        valid_until=start + timedelta(days=validity_days),
+        targets=Targets(
+            hosts=list(hosts), cidrs=list(cidrs), ports=list(ports), endpoints=list(endpoints)
+        ),
+    )
+
+
+def dump_scope(scope: ScopeFile) -> str:
+    header = (
+        "# Spektri scope file. Every target must match this file before it is probed.\n"
+        "# Internet targets also need a DNS TXT record: "
+        f"{PROOF_LABEL}.<domain> containing the scope hash.\n"
+        "# Show the hash with: spektri scope hash\n"
+    )
+    body = yaml.safe_dump(scope.model_dump(mode="json"), sort_keys=False, allow_unicode=True)
+    return header + body
+
+
+@dataclass(frozen=True)
+class AuthorizedEndpoint:
+    host: str  # as named in scope (hostname or IP text)
+    ip: str  # the single address Spektri will connect to
+    port: int
+    protocol: str
+    exposure_hint: str  # internet / internal / isolated, from the address class
+
+    @property
+    def sni(self) -> str | None:
+        try:
+            ipaddress.ip_address(self.host)
+        except ValueError:
+            return self.host
+        return None
+
+    @property
+    def location(self) -> str:
+        host = f"[{self.host}]" if ":" in self.host else self.host
+        return f"{host}:{self.port}"
+
+
+def classify_address(ip: IpAddress) -> str:
+    if ip.is_loopback or ip.is_link_local:
+        return "isolated"
+    if ip.is_global:
+        return "internet"
+    return "internal"
+
+
+Resolver = Callable[[str], list[str]]
+
+
+def system_resolve(host: str) -> list[str]:
+    infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    addresses: list[str] = []
+    for family, *_rest, sockaddr in infos:
+        if family in (socket.AF_INET, socket.AF_INET6):
+            addr = str(sockaddr[0])
+            if addr not in addresses:
+                addresses.append(addr)
+    # Prefer IPv4 for predictability, keep IPv6 as fallback.
+    return sorted(addresses, key=lambda a: ":" in a)
+
+
+@dataclass
+class ScopeGuard:
+    scope: ScopeFile
+    resolver: Resolver = system_resolve
+    txt_resolver: dnstxt.TxtResolver = dnstxt.lookup_txt
+    today: date | None = None
+    confirm_large_scope: bool = False
+    _approved: set[tuple[str, int]] = field(default_factory=set)
+    _proof_cache: dict[str, bool] = field(default_factory=dict)
+    refused: list[tuple[str, str]] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        self._networks: list[IpNetwork] = [
+            ipaddress.ip_network(c, strict=False) for c in self.scope.targets.cidrs
+        ]
+        self._excluded: list[IpNetwork] = [
+            ipaddress.ip_network(c, strict=False) for c in self.scope.exclude.cidrs
+        ]
+        # Endpoints listed one by one authorize exactly that host and port (and protocol).
+        self._endpoints: dict[tuple[str, int], EndpointSpec] = {}
+        for item in self.scope.targets.endpoints:
+            spec = parse_endpoint(item) if isinstance(item, str) else item
+            self._endpoints[(spec.host, spec.port)] = spec
+        self.check_file()
+
+    @property
+    def scope_sha256(self) -> str:
+        return self.scope.sha256()
+
+    # -- whole-file checks -------------------------------------------------------------
+    def check_file(self) -> None:
+        today = self.today or datetime.now(UTC).date()
+        if self.scope.valid_until < self.scope.valid_from:
+            raise ScopeFileError("scope file valid_until is before valid_from")
+        if today < self.scope.valid_from:
+            raise ScopeFileError(f"scope file is not valid until {self.scope.valid_from}")
+        if today > self.scope.valid_until:
+            raise ScopeFileError(
+                f"scope file expired on {self.scope.valid_until}; renew the approval"
+            )
+        if not self.scope.approver.strip() or not self.scope.ticket.strip():
+            raise ScopeFileError("scope file needs an approver and a ticket")
+        if not self.scope.targets.ports and not self.scope.targets.endpoints:
+            raise ScopeFileError("scope file must list at least one allowed port or endpoint")
+        size = sum(n.num_addresses for n in self._networks)
+        if size > LARGE_SCOPE_ADDRESSES and not self.confirm_large_scope:
+            raise ScopeFileError(
+                f"scope covers {size} addresses (more than a /16); "
+                "re-run with --confirm-large-scope if this is intended"
+            )
+
+    # -- per-target checks -------------------------------------------------------------
+    def _host_listed(self, host: str) -> bool:
+        return any(_host_matches(host, pattern) for pattern in self.scope.targets.hosts)
+
+    def _host_excluded(self, host: str) -> bool:
+        return any(_host_matches(host, pattern) for pattern in self.scope.exclude.hosts)
+
+    def _ip_in_scope(self, ip: IpAddress) -> bool:
+        return any(ip in net for net in self._networks if net.version == ip.version)
+
+    def _ip_excluded(self, ip: IpAddress) -> bool:
+        return any(ip in net for net in self._excluded if net.version == ip.version)
+
+    def _refuse(self, target: str, reason: str) -> ScopeViolation:
+        self.refused.append((target, reason))
+        return ScopeViolation(f"{target}: {reason}")
+
+    def authorize(self, host: str, port: int, protocol: str | None = None) -> AuthorizedEndpoint:
+        """Approve one endpoint or raise :class:`ScopeViolation`. Never connects."""
+        host = host.strip().rstrip(".").lower()
+        target = f"{host}:{port}"
+        explicit = self._endpoints.get((host, port))
+        proto = protocol or (explicit.protocol if explicit else None) or protocol_for_port(port)
+        if proto not in PROTOCOLS:
+            raise self._refuse(target, f"unknown protocol {proto!r}")
+        if explicit and explicit.protocol and explicit.protocol != proto:
+            raise self._refuse(target, f"scope allows this endpoint only as {explicit.protocol}")
+        if port not in self.scope.targets.ports and not explicit:
+            raise self._refuse(target, f"port {port} is not in the scope's allowed ports")
+        try:
+            literal: IpAddress | None = ipaddress.ip_address(host)
+        except ValueError:
+            literal = None
+
+        if literal is not None:
+            if self._ip_excluded(literal):
+                raise self._refuse(target, "address is excluded by scope")
+            if not explicit and not self._ip_in_scope(literal):
+                raise self._refuse(target, "address is not in any scope CIDR")
+            exposure = classify_address(literal)
+            if exposure == "internet":
+                raise self._refuse(
+                    target,
+                    "public IP literals need a DNS-verified hostname; list the hostname "
+                    f"in scope and publish {PROOF_LABEL}.<domain>",
+                )
+            ip = literal
+        else:
+            if self._host_excluded(host):
+                raise self._refuse(target, "host is excluded by scope")
+            try:
+                addresses = self.resolver(host)
+            except OSError as exc:
+                raise self._refuse(target, f"cannot resolve host: {exc}") from exc
+            if not addresses:
+                raise self._refuse(target, "host does not resolve")
+            parsed = [ipaddress.ip_address(a) for a in addresses]
+            listed = bool(explicit) or self._host_listed(host)
+            candidates = [a for a in parsed if not self._ip_excluded(a)]
+            if not listed:
+                candidates = [a for a in candidates if self._ip_in_scope(a)]
+            if not candidates:
+                reason = (
+                    "every resolved address is excluded by scope"
+                    if listed
+                    else "host is not listed and does not resolve into a scope CIDR"
+                )
+                raise self._refuse(target, reason)
+            ip = candidates[0]
+            exposure = classify_address(ip)
+            if exposure == "internet" and not self.has_dns_proof(host):
+                raise self._refuse(
+                    target,
+                    f"internet target lacks DNS proof: publish a TXT record at "
+                    f"{PROOF_LABEL}.<domain> containing {self.scope_sha256}",
+                )
+        endpoint = AuthorizedEndpoint(
+            host=host, ip=str(ip), port=port, protocol=proto, exposure_hint=exposure
+        )
+        self._approved.add((endpoint.ip, port))
+        return endpoint
+
+    def has_dns_proof(self, host: str) -> bool:
+        for domain in _proof_domains(host):
+            if domain not in self._proof_cache:
+                try:
+                    records = self.txt_resolver(f"{PROOF_LABEL}.{domain}")
+                except (OSError, ValueError):
+                    records = []
+                except Exception:
+                    records = []
+                self._proof_cache[domain] = any(
+                    _txt_has_hash(r, self.scope_sha256) for r in records
+                )
+            if self._proof_cache[domain]:
+                return True
+        return False
+
+    def assert_connect_allowed(self, ip: str, port: int) -> None:
+        """The last check before any socket opens (the egress guard)."""
+        if (ip, port) not in self._approved:
+            raise ScopeViolation(f"egress to {ip}:{port} was not approved by the scope guard")
+
+    # -- expansion ---------------------------------------------------------------------
+    def planned_targets(self) -> list[EndpointSpec]:
+        """Every endpoint the scope asks to scan: endpoints, hosts x ports, CIDRs x ports."""
+        specs: list[EndpointSpec] = []
+        seen: set[tuple[str, int]] = set()
+
+        def add(spec: EndpointSpec) -> None:
+            if (spec.host, spec.port) not in seen:
+                seen.add((spec.host, spec.port))
+                specs.append(spec)
+
+        for item in self.scope.targets.endpoints:
+            add(parse_endpoint(item) if isinstance(item, str) else item)
+        for host in self.scope.targets.hosts:
+            if "*" in host:
+                continue  # wildcards authorize names; they cannot be enumerated
+            for port in self.scope.targets.ports:
+                add(EndpointSpec(host=host, port=port))
+        for net in self._networks:
+            hosts: Iterable[IpAddress] = net.hosts() if net.num_addresses > 2 else net
+            for ip in hosts:
+                if self._ip_excluded(ip):
+                    continue
+                for port in self.scope.targets.ports:
+                    add(EndpointSpec(host=str(ip), port=port))
+        return specs
+
+
+def _host_matches(host: str, pattern: str) -> bool:
+    pattern = pattern.lower().rstrip(".")
+    if pattern.startswith("*."):
+        return host.endswith(pattern[1:]) and host != pattern[2:]
+    return fnmatch.fnmatchcase(host, pattern) if "*" in pattern else host == pattern
+
+
+def _proof_domains(host: str) -> list[str]:
+    labels = host.split(".")
+    return [".".join(labels[i:]) for i in range(len(labels) - 1)] or [host]
+
+
+def _txt_has_hash(record: str, scope_hash: str) -> bool:
+    record = record.strip().lower()
+    return record == scope_hash or f"spektri-scope={scope_hash}" in record
+
+
+def scope_summary(scope: ScopeFile) -> dict[str, Any]:
+    return {
+        "name": scope.name,
+        "approver": scope.approver,
+        "ticket": scope.ticket,
+        "valid_from": scope.valid_from.isoformat(),
+        "valid_until": scope.valid_until.isoformat(),
+        "hosts": len(scope.targets.hosts),
+        "cidrs": len(scope.targets.cidrs),
+        "ports": scope.targets.ports,
+        "endpoints": len(scope.targets.endpoints),
+        "sha256": scope.sha256(),
+    }
