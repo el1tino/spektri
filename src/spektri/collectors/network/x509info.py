@@ -146,6 +146,16 @@ def load_der(der: bytes) -> x509.Certificate:
 def describe(
     cert: x509.Certificate, position: int, source: str = "server", host: str | None = None
 ) -> CertInfo:
+    """Describe one certificate. Fields the server controls are parsed lazily by
+    ``cryptography``, which raises ``ValueError`` for malformed ones (for example a broken
+    SubjectAlternativeName); those become :class:`ParseError` like any bad server data."""
+    try:
+        return _describe(cert, position, source, host)
+    except ValueError as exc:
+        raise ParseError(f"cannot parse certificate #{position}: {exc}") from exc
+
+
+def _describe(cert: x509.Certificate, position: int, source: str, host: str | None) -> CertInfo:
     key_algorithm, bits, curve = _key_description(cert)
     self_signed = cert.subject == cert.issuer
     try:
@@ -213,14 +223,48 @@ def trust_store() -> tuple[dict[bytes, x509.Certificate], dict[bytes, x509.Certi
                 certs = x509.load_pem_x509_certificates(path.read_bytes())
         except (OSError, ValueError):
             continue
-        for cert in certs:
-            by_subject.setdefault(cert.subject.public_bytes(), cert)
-            try:
-                ski = cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier)
-                by_ski.setdefault(ski.value.digest, cert)
-            except x509.ExtensionNotFound:
-                pass
+        _index(certs, by_subject, by_ski)
+    _index(_windows_store_certificates(), by_subject, by_ski)
     return by_subject, by_ski
+
+
+def _windows_store_certificates() -> list[x509.Certificate]:
+    """Roots and intermediates from the Windows certificate store (no PEM bundle there)."""
+    enum = getattr(ssl, "enum_certificates", None)  # Windows only
+    if enum is None:
+        return []
+    certs: list[x509.Certificate] = []
+    for store in ("ROOT", "CA"):
+        try:
+            entries = enum(store)
+        except OSError:
+            continue
+        for der, encoding, _trust in entries:
+            if encoding != "x509_asn":
+                continue
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    certs.append(x509.load_der_x509_certificate(der))
+            except ValueError:
+                continue
+    return certs
+
+
+def _index(
+    certs: list[x509.Certificate],
+    by_subject: dict[bytes, x509.Certificate],
+    by_ski: dict[bytes, x509.Certificate],
+) -> None:
+    for cert in certs:
+        try:
+            by_subject.setdefault(cert.subject.public_bytes(), cert)
+            ski = cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier)
+            by_ski.setdefault(ski.value.digest, cert)
+        except x509.ExtensionNotFound:
+            pass
+        except ValueError:
+            continue  # a malformed store entry must not break chain analysis
 
 
 def find_issuer_in_trust_store(cert: x509.Certificate) -> x509.Certificate | None:
@@ -241,7 +285,10 @@ def describe_chain(
     certs = [load_der(d) for d in ders]
     infos = [describe(c, i, "server", host) for i, c in enumerate(certs)]
     if use_trust_store and certs and certs[-1].subject != certs[-1].issuer:
-        root = find_issuer_in_trust_store(certs[-1])
+        try:
+            root = find_issuer_in_trust_store(certs[-1])
+        except ValueError as exc:
+            raise ParseError(f"cannot parse certificate #{len(certs) - 1}: {exc}") from exc
         if root is not None:
             infos.append(describe(root, len(certs), "trust-store", host))
     return infos

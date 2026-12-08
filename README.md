@@ -40,7 +40,8 @@ else on the network.
   touched.
 - **Proof for internet targets.** A public host name is probed only if its domain
   publishes the scope hash in a DNS TXT record at `_spektri-scope.<domain>`. Public IP
-  literals are refused. Private and loopback addresses need no DNS proof.
+  literals are refused. Private and loopback addresses need no DNS proof. Spektri asks
+  the system's DNS servers; set `SPEKTRI_DNS_SERVER` to use a specific one.
 - **Gentle by default.** At most 10 new connections per second, one connection at a
   time per host, and a 5-second timeout. Raising these needs `--i-accept-load`. Scopes
   larger than a /16 need `--confirm-large-scope`.

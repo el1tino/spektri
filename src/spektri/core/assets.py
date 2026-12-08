@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from spektri.core.errors import SpektriError
 from spektri.core.ids import stable_key
 from spektri.core.models import Asset, AssetType, Criticality, Exposure, Upgradability
+from spektri.core.textio import read_text
 
 SHELF_LIFE_CHOICES = (2, 7, 10, 25)
 
@@ -69,8 +70,10 @@ def load_assets(path: Path | None) -> AssetsFile:
     if path is None or not path.exists():
         return AssetsFile()
     try:
-        data: Any = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data: Any = yaml.safe_load(read_text(path)) or {}
         return AssetsFile.model_validate(data)
+    except OSError as exc:
+        raise SpektriError(f"cannot read assets file {path}: {exc}") from exc
     except (yaml.YAMLError, ValidationError) as exc:
         raise SpektriError(f"assets file {path} is invalid:\n{exc}") from exc
 

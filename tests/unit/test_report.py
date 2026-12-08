@@ -15,6 +15,7 @@ from spektri.core.models import (
     Criticality,
     Exposure,
     Observation,
+    RiskAcceptance,
     Role,
     ScanRun,
     Upgradability,
@@ -209,3 +210,69 @@ def test_reports_are_written_owner_only(tmp_path: Path) -> None:
     path = tmp_path / "out" / "r.html"
     write_report("x", path)
     assert oct(path.stat().st_mode & 0o777) == "0o600"
+
+
+def test_share_mode_hides_certificate_names_and_acceptance_reasons(
+    inputs: ReportInputs, loaded_policy: LoadedPolicy, effective: EffectivePolicy
+) -> None:
+    """Leaf CNs name internal services, and free text can name anyone: both leaked."""
+    cert = inputs.observations[1]
+    cert.params["subject"] = "CN=secret-host.corp.example, O=Bank"
+    cert.evidence = "leaf certificate #0 CN=secret-host.corp.example: secp256r1 key"
+    finding = inputs.findings[0]
+    finding.evidence = cert.evidence
+    finding.risk_acceptance = RiskAcceptance(
+        owner="Mari Metsä", reason="Mari Metsä approved, see secret-host", until=AS_OF
+    )
+    for out in (
+        html_for(inputs, loaded_policy, effective, RedactionMode.SHARE),
+        render_json(
+            build_context(
+                inputs, loaded_policy, effective, Redactor(RedactionMode.SHARE, b"k" * 32)
+            )
+        ),
+    ):
+        for secret in ("secret-host", "corp.example", "Mari", "Metsä"):
+            assert secret not in out, secret
+        assert "withheld in share mode" in out
+    standard = html_for(inputs, loaded_policy, effective)
+    assert "secret-host.corp.example" in standard and "Mari Metsä approved" in standard
+
+
+def test_rewriting_a_report_tightens_its_permissions(tmp_path: Path) -> None:
+    path = tmp_path / "r.html"
+    path.write_text("old")
+    path.chmod(0o644)
+    write_report("new", path)
+    assert oct(path.stat().st_mode & 0o777) == "0o600"
+
+
+def test_finding_and_run_lookups_need_a_unique_literal_prefix(
+    inputs: ReportInputs, tmp_path: Path
+) -> None:
+    """`spektri accept ""` used to accept an arbitrary finding; '%' and '_' were SQL
+    wildcards; an ambiguous prefix silently picked one finding."""
+    from spektri.core.errors import SpektriError
+    from spektri.core.store import Store
+
+    first, second = inputs.findings[0], inputs.findings[1]
+    second.key = first.key[:8] + "z" * (len(first.key) - 8)  # shares an 8-char prefix
+    with Store(tmp_path / "db.sqlite") as store:
+        store.create_run(inputs.run, "{}")
+        store.save_findings(inputs.findings)
+        found = store.find_finding(first.key)
+        assert found is not None and found.key == first.key
+        found = store.find_finding(first.key[:10])
+        assert found is not None and found.key == first.key
+        for bad in ("", "   ", "%", first.key[:3]):
+            with pytest.raises(SpektriError):
+                store.find_finding(bad)
+        with pytest.raises(SpektriError, match="matches 2 findings"):
+            store.find_finding(first.key[:8])
+        assert store.find_finding("%" * 8) is None
+        assert store.find_finding("_" * 8) is None
+        with pytest.raises(SpektriError):
+            store.get_run("")
+        assert store.get_run("%") is None
+        run = store.get_run(inputs.run.id[:8])
+        assert run is not None and run.id == inputs.run.id

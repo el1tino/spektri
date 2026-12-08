@@ -61,6 +61,16 @@ def redact_name(name: x509.Name) -> str:
     return ", ".join(parts) if parts else "[redacted]"
 
 
+def dn_hostnames(dn: str) -> list[str]:
+    """Host names in the CN of a rendered subject or issuer (``CN=www.example.com, O=...``).
+    Share mode pseudonymises them like scanned hosts: a leaf CN names an internal service."""
+    return [cn for cn in _CN.findall(dn) if looks_like_hostname(cn)]
+
+
+_CN = re.compile(r"(?:^|, )CN=([^,]+)")
+WITHHELD = "[withheld in share mode]"
+
+
 class Redactor:
     """Applies the share-mode pseudonyms. Standard redaction happens at collection time."""
 
@@ -108,6 +118,13 @@ class Redactor:
         if sep and port.isdigit():
             return f"{self.host(host)}:{port}"
         return self.host(value)
+
+    def free_text(self, value: str) -> str:
+        """Text people typed (such as a risk-acceptance reason) can name anyone or
+        anything, so no pattern can redact it reliably: share mode withholds it."""
+        if self.mode is not RedactionMode.SHARE or not value:
+            return value
+        return WITHHELD
 
     def text(self, value: str, hosts: list[str]) -> str:
         """Replace every known host or IP inside free text."""

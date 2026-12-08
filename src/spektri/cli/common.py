@@ -11,6 +11,7 @@ from typing import Any, ParamSpec, TypeVar
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 
 from spektri.core.audit import AuditLog
 from spektri.core.config import Settings, load_settings
@@ -20,8 +21,11 @@ from spektri.core.store import Store
 from spektri.policy.effective import EffectivePolicy
 from spektri.policy.loader import LoadedPolicy, current_policy, load_local_overrides
 
-console = Console(highlight=False)
-err = Console(stderr=True, highlight=False)
+# Markup is off by default: hosts, banners, file names and error messages can contain
+# text like "[/x]" that Rich would parse as markup, mangle or crash on. Lines that use
+# styles pass markup=True and wrap every value in escape().
+console = Console(highlight=False, markup=False)
+err = Console(stderr=True, highlight=False, markup=False)
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -48,10 +52,27 @@ def cli_errors[**P, R](func: Callable[P, R]) -> Callable[P, R]:
         try:
             return func(*args, **kwargs)
         except SpektriError as exc:
-            err.print(f"[bold red]error:[/] {exc}", markup=True, soft_wrap=True)
+            err.print(f"[bold red]error:[/] {escape(str(exc))}", markup=True, soft_wrap=True)
             raise typer.Exit(exc.exit_code) from None
         except KeyboardInterrupt:
             err.print("interrupted")
+            raise typer.Exit(EXIT_ERROR) from None
+        except (typer.Exit, typer.Abort):
+            raise  # typer.Exit carries the documented exit codes
+        except Exception as exc:
+            if type(exc).__module__.split(".")[0] in ("typer", "click"):
+                raise  # usage errors: the CLI framework prints them with exit code 2
+            # An unexpected error must not exit 1, which means "findings at or above
+            # --fail-on" to a CI gate.
+            if os.environ.get("SPEKTRI_DEBUG"):
+                err.print_exception()
+            err.print(
+                f"[bold red]internal error:[/] {escape(type(exc).__name__)}: {escape(str(exc))}\n"
+                "This is a bug in Spektri. Run again with SPEKTRI_DEBUG=1 for the traceback "
+                "and report it.",
+                markup=True,
+                soft_wrap=True,
+            )
             raise typer.Exit(EXIT_ERROR) from None
 
     return wrapper
@@ -63,7 +84,8 @@ def refuse_root(allow_root: bool) -> None:
     if geteuid is not None and geteuid() == 0 and not allow_root:
         err.print(
             "[bold red]error:[/] Spektri does not need root and refuses to run as root. "
-            "Run it as an ordinary user, or pass --allow-root if you must."
+            "Run it as an ordinary user, or pass --allow-root if you must.",
+            markup=True,
         )
         raise typer.Exit(EXIT_ERROR)
 
@@ -86,7 +108,7 @@ def load_policy(
 
 def print_policy_warnings(loaded: LoadedPolicy) -> None:
     for warning in loaded.warnings:
-        err.print(f"[yellow]warning:[/] {warning}", soft_wrap=True)
+        err.print(f"[yellow]warning:[/] {escape(warning)}", markup=True, soft_wrap=True)
 
 
 def open_store() -> Store:

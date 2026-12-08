@@ -24,6 +24,7 @@ import yaml
 from pydantic import ValidationError
 
 from spektri.core.errors import PolicyError, PolicyVerificationError
+from spektri.core.textio import read_text
 from spektri.policy.model import LocalOverrides, PolicyBundle, version_tuple
 from spektri.policy.verify import Keyring, Verification, verify_bundle
 
@@ -207,7 +208,9 @@ def load_local_overrides(path: Path | None) -> LocalOverrides | None:
     if path is None or not path.exists():
         return None
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data = yaml.safe_load(read_text(path)) or {}
         return LocalOverrides.model_validate(data)
+    except OSError as exc:
+        raise PolicyError(f"cannot read {path}: {exc}") from exc
     except (yaml.YAMLError, ValidationError) as exc:
         raise PolicyError(f"{path} is invalid:\n{exc}") from exc

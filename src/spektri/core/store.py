@@ -16,6 +16,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+from spektri.core.errors import SpektriError
 from spektri.core.models import (
     Asset,
     CoverageRecord,
@@ -32,6 +33,7 @@ from spektri.core.models import (
 
 SCHEMA_VERSION = 1
 DEFAULT_KEEP_RUNS = 20
+MIN_KEY_PREFIX = 6  # shortest finding-key prefix `spektri accept` takes
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -184,10 +186,17 @@ class Store:
                 "SELECT * FROM runs WHERE status != 'running' ORDER BY started_at DESC LIMIT 1"
             ).fetchone()
         else:
-            row = self.conn.execute(
-                "SELECT * FROM runs WHERE id LIKE ? ORDER BY started_at DESC LIMIT 1",
-                (run_id + "%",),
-            ).fetchone()
+            # A literal prefix: LIKE would treat '%' and '_' in the argument as wildcards.
+            prefix = run_id.strip()
+            if not prefix:
+                raise SpektriError("give a run id or a prefix of one")
+            rows = self.conn.execute(
+                "SELECT * FROM runs WHERE substr(id, 1, ?) = ? ORDER BY started_at DESC",
+                (len(prefix), prefix),
+            ).fetchall()
+            if len(rows) > 1 and not any(r["id"] == prefix for r in rows):
+                raise SpektriError(f"{prefix!r} matches {len(rows)} runs; give more of the run id")
+            row = next((r for r in rows if r["id"] == prefix), rows[0] if rows else None)
         return self._row_to_run(row) if row else None
 
     def set_run_summary(self, run_id: str, summary: dict[str, Any]) -> None:
@@ -322,10 +331,36 @@ class Store:
         return [Finding.model_validate_json(r["data"]) for r in rows]
 
     def find_finding(self, key_or_id: str) -> Finding | None:
+        """A finding by id, key, or a unique key prefix of at least MIN_KEY_PREFIX chars."""
+        text = key_or_id.strip()
+        if not text:
+            raise SpektriError("give a finding key or id")
         row = self.conn.execute(
-            "SELECT data FROM findings WHERE key LIKE ? OR id = ? ORDER BY first_seen DESC LIMIT 1",
-            (key_or_id + "%", key_or_id),
+            "SELECT data FROM findings WHERE id = ? OR key = ? ORDER BY rowid DESC LIMIT 1",
+            (text, text),
         ).fetchone()
+        if row is None:
+            if len(text) < MIN_KEY_PREFIX:
+                raise SpektriError(
+                    f"{text!r} is too short; give at least {MIN_KEY_PREFIX} characters of the "
+                    "finding key"
+                )
+            keys = [
+                r["key"]
+                for r in self.conn.execute(
+                    "SELECT DISTINCT key FROM findings WHERE substr(key, 1, ?) = ?",
+                    (len(text), text),
+                )
+            ]
+            if len(keys) > 1:
+                raise SpektriError(
+                    f"{text!r} matches {len(keys)} findings; give more of the finding key"
+                )
+            if keys:
+                row = self.conn.execute(
+                    "SELECT data FROM findings WHERE key = ? ORDER BY rowid DESC LIMIT 1",
+                    (keys[0],),
+                ).fetchone()
         return Finding.model_validate_json(row["data"]) if row else None
 
     # -- coverage ----------------------------------------------------------------------

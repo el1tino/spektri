@@ -234,3 +234,108 @@ def test_dns_txt_round_trip() -> None:
     assert texts == ["spektri-scope=abc"] and not truncated
     with pytest.raises(ParseError):
         dnstxt.parse_txt_response(_txt_answer(query, [b"x"]), 0x9999)
+
+
+# --- regressions -------------------------------------------------------------------------
+def _cert_with_malformed_san() -> bytes:
+    """A self-signed certificate whose SubjectAlternativeName holds a wrong ASN.1 tag.
+
+    ``cryptography`` parses extensions lazily, so loading succeeds and the error only
+    appears when the extension is read."""
+    import datetime as dt
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "t")])
+    now = dt.datetime.now(dt.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(now)
+        .not_valid_after(now + dt.timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName("aaaaaaaa.test")]), False)
+        .sign(key, hashes.SHA256())
+    )
+    der = cert.public_bytes(serialization.Encoding.DER)
+    good = b"\x82\x0daaaaaaaa.test"  # dNSName [2]
+    assert der.count(good) == 1
+    return der.replace(good, b"\x30\x0daaaaaaaa.test")
+
+
+def test_malformed_certificate_extension_raises_parse_error() -> None:
+    from spektri.collectors.network import x509info
+
+    with pytest.raises(ParseError, match="certificate #0"):
+        x509info.describe_chain([_cert_with_malformed_san()], "aaaaaaaa.test")
+
+
+def test_windows_nameservers_are_read_from_the_registry() -> None:
+    class Key:
+        def __init__(self, values: dict[str, str], children: dict[str, Key] | None = None):
+            self.values, self.children = values, children or {}
+
+        def __enter__(self) -> Key:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+    tcpip = Key(
+        {"NameServer": ""},
+        {
+            "Interfaces": Key(
+                {},
+                {
+                    "{a}": Key({"DhcpNameServer": "192.168.1.1 192.168.1.2"}),
+                    "{b}": Key({"NameServer": "10.0.0.53,192.168.1.1"}),
+                },
+            )
+        },
+    )
+
+    class Registry:
+        HKEY_LOCAL_MACHINE = Key({}, {dnstxt.WINDOWS_TCPIP_KEYS[0]: tcpip})
+
+        @staticmethod
+        def OpenKey(parent: Key, name: str) -> Key:
+            if name not in parent.children:
+                raise OSError(name)
+            return parent.children[name]
+
+        @staticmethod
+        def EnumKey(key: Key, index: int) -> str:
+            names = list(key.children)
+            if index >= len(names):
+                raise OSError(index)
+            return names[index]
+
+        @staticmethod
+        def QueryValueEx(key: Key, name: str) -> tuple[str, int]:
+            if name not in key.values:
+                raise OSError(name)
+            return key.values[name], 1
+
+    assert dnstxt.windows_nameservers(Registry) == ["192.168.1.1", "192.168.1.2", "10.0.0.53"]
+
+
+def test_dns_server_override_and_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(dnstxt.DNS_SERVER_ENV, "10.9.9.9, 10.0.0.53")
+    assert dnstxt.system_nameservers() == ["10.9.9.9", "10.0.0.53"]
+    tried: list[str] = []
+
+    def at(name: str, server: str, timeout: float) -> list[str]:
+        tried.append(server)
+        if server == "10.9.9.9":
+            raise TimeoutError("stale DHCP server")
+        return ["spektri-scope=abc"]
+
+    monkeypatch.setattr(dnstxt, "_lookup_txt_at", at)
+    assert dnstxt.lookup_txt("_spektri-scope.example.eu") == ["spektri-scope=abc"]
+    assert tried == ["10.9.9.9", "10.0.0.53"]

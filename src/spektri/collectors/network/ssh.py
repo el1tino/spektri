@@ -104,8 +104,10 @@ class SSHCollector(Collector):
         async with open_connection(ep, ctx.guard, ctx.rate_limiter) as (reader, writer):
             writer.write(CLIENT_BANNER)
             await writer.drain()
-            banner = await read_banner(reader, ctx.timeout)
-            kexinit = await read_kexinit(reader, ctx.timeout)
+            # Each read has its own timeout; the overall limits stop a server that
+            # trickles pre-banner lines or packets from holding the probe much longer.
+            banner = await asyncio.wait_for(read_banner(reader, ctx.timeout), ctx.timeout * 2)
+            kexinit = await asyncio.wait_for(read_kexinit(reader, ctx.timeout), ctx.timeout * 2)
             return banner, kexinit
 
     async def scan_endpoint(
@@ -124,6 +126,11 @@ class SSHCollector(Collector):
             return []
         except OSError as exc:
             ctx.record_coverage(self.name, ep.location, "unreachable", str(exc) or "refused")
+            return []
+        except Exception as exc:  # one endpoint must never abort the whole scan
+            ctx.record_coverage(
+                self.name, ep.location, "error", f"internal error: {type(exc).__name__}: {exc}"
+            )
             return []
         observations = self.observations(ep, banner, kexinit, ctx.run_id)
         ctx.record_coverage(

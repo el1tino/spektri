@@ -5,7 +5,6 @@ Every question has a flag, so the wizard also runs non-interactively (CI, Ansibl
 
 from __future__ import annotations
 
-import csv
 import ipaddress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,7 +22,16 @@ from spektri.core.assets import (
 from spektri.core.config import load_settings, save_settings
 from spektri.core.errors import SpektriError
 from spektri.core.models import AssetType, Criticality
-from spektri.core.scope import PROOF_LABEL, Exclusions, default_scope, dump_scope, parse_endpoint
+from spektri.core.scope import (
+    PROOF_LABEL,
+    Exclusions,
+    default_scope,
+    dump_scope,
+    host_port,
+    normalise_host,
+    parse_endpoint,
+)
+from spektri.core.textio import read_csv
 
 SHELF_LIFE_HELP = {
     2: "operational data, short-lived secrets",
@@ -70,41 +78,58 @@ def classify_targets(items: list[str]) -> tuple[list[str], list[str], list[str]]
         elif "://" in item or item.startswith("[") or item.count(":") == 1:
             spec = parse_endpoint(item)
             endpoints.append(
-                f"{spec.protocol + '://' if spec.protocol else ''}"
-                f"{'[' + spec.host + ']' if ':' in spec.host else spec.host}:{spec.port}"
+                f"{spec.protocol + '://' if spec.protocol else ''}{host_port(spec.host, spec.port)}"
             )
         else:
-            hosts.append(item.lower().rstrip("."))
+            hosts.append(normalise_host(item))
     return hosts, cidrs, endpoints
+
+
+def classify_exclusions(items: list[str]) -> tuple[list[str], list[str]]:
+    """Sort OT exclusions into host names and CIDRs. Exclusions cover whole hosts, so a
+    port or protocol given with an address is dropped and the address is kept."""
+    hosts: list[str] = []
+    cidrs: list[str] = []
+    for item in items:
+        if "/" in item and "://" not in item:
+            try:
+                cidrs.append(str(ipaddress.ip_network(item, strict=False)))
+            except ValueError as exc:
+                raise SpektriError(f"{item!r} is not a valid CIDR") from exc
+            continue
+        host = parse_endpoint(item).host
+        if _is_ip(host):
+            cidrs.append(str(ipaddress.ip_network(host)))
+        else:
+            hosts.append(host)
+    return hosts, cidrs
 
 
 def read_targets_csv(path: Path) -> tuple[list[str], list[AssetEntry]]:
     targets: list[str] = []
     assets: list[AssetEntry] = []
-    with path.open(newline="", encoding="utf-8") as fh:
-        reader = csv.DictReader(fh)
-        if not reader.fieldnames or "target" not in [f.strip() for f in reader.fieldnames]:
-            raise SpektriError(f"{path} needs a 'target' column")
-        for raw in reader:
-            row = {k.strip(): (v or "").strip() for k, v in raw.items() if k}
-            target = row.get("target", "")
-            if not target:
-                continue
-            targets.append(target)
-            if row.get("owner") or row.get("criticality") or row.get("name"):
-                try:
-                    assets.append(
-                        AssetEntry(
-                            name=row.get("name") or target,
-                            match=[target],
-                            owner=row.get("owner") or None,
-                            criticality=Criticality(row["criticality"])
-                            if row.get("criticality")
-                            else None,
-                        )
+    table = read_csv(path)
+    if "target" not in table.columns:
+        raise SpektriError(f"{path} needs a 'target' column")
+    for row in table.rows:
+        target = row.get("target", "")
+        if not target:
+            continue
+        targets.append(target)
+        if row.get("owner") or row.get("criticality") or row.get("name"):
+            try:
+                assets.append(
+                    AssetEntry(
+                        name=row.get("name") or target,
+                        match=[target],
+                        owner=row.get("owner") or None,
+                        criticality=Criticality(row["criticality"].lower())
+                        if row.get("criticality")
+                        else None,
                     )
-                except ValueError as exc:
-                    raise SpektriError(f"{path}: row {target!r}: {exc}") from exc
+                )
+            except ValueError as exc:
+                raise SpektriError(f"{path}: row {target!r}: {exc}") from exc
     return targets, assets
 
 
@@ -129,7 +154,7 @@ def collect_answers(
 
     # 1. profiles
     if not profiles and interactive:
-        console.print("[bold]1. Which rules apply to you?[/]")
+        console.print("[bold]1. Which rules apply to you?[/]", markup=True)
         for p in bundle.profiles:
             console.print(f"   {p.id:<24} {p.title}")
         reply = typer.prompt("Profiles (comma-separated)", default=default_profile)
@@ -150,7 +175,8 @@ def collect_answers(
     if not items and interactive:
         console.print(
             "\n[bold]2. What may Spektri look at?[/] Hostnames, IPs, CIDRs or HOST:PORT. "
-            "Internet hosts need a DNS TXT proof (shown at the end)."
+            "Internet hosts need a DNS TXT proof (shown at the end).",
+            markup=True,
         )
         items = _split([typer.prompt("Targets (comma-separated)")])
     if not items:
@@ -158,13 +184,17 @@ def collect_answers(
     hosts, cidrs, endpoints = classify_targets(items)
     if ports is None and interactive and (hosts or cidrs):
         reply = typer.prompt("Ports to check on those hosts", default="443")
-        ports = [int(p) for p in _split([reply])]
+        try:
+            ports = [int(p) for p in _split([reply])]
+        except ValueError as exc:
+            raise SpektriError(f"ports must be numbers, not {reply!r}") from exc
 
     # 3. approval
     if not approver and interactive:
         console.print(
             "\n[bold]3. Who approved this scan?[/] Spektri records the approver and the "
-            "ticket in every run."
+            "ticket in every run.",
+            markup=True,
         )
         approver = typer.prompt("Approver (name or role)")
     if not ticket and interactive:
@@ -176,7 +206,8 @@ def collect_answers(
     if shelf_life is None and interactive:
         console.print(
             "\n[bold]4. How long must your data stay confidential?[/] "
-            "(the 'x' in Mosca's inequality)"
+            "(the 'x' in Mosca's inequality)",
+            markup=True,
         )
         for years, text in SHELF_LIFE_HELP.items():
             console.print(f"   {years:>2} years  {text}")
@@ -190,7 +221,8 @@ def collect_answers(
     if ot_exclude is None and interactive:
         console.print(
             "\n[bold]5. Are there OT, ICS or medical devices in those ranges?[/] "
-            "Spektri will never probe addresses you exclude here."
+            "Spektri will never probe addresses you exclude here.",
+            markup=True,
         )
         if typer.confirm("Exclude some addresses?", default=False):
             excluded = _split([typer.prompt("Addresses or CIDRs to exclude")])
@@ -235,15 +267,8 @@ def write_files(answers: Answers, directory: Path, *, force: bool = False) -> li
         endpoints=answers.endpoints,
         validity_days=answers.validity_days,
     )
-    ex_hosts, ex_cidrs, _ = classify_targets(
-        [e for e in answers.ot_exclude if "/" in e or e.count(":") != 1]
-    )
-    for item in ex_hosts:
-        try:
-            ex_cidrs.append(str(ipaddress.ip_network(item)))
-        except ValueError:
-            continue
-    scope.exclude = Exclusions(hosts=[h for h in ex_hosts if not _is_ip(h)], cidrs=ex_cidrs)
+    ex_hosts, ex_cidrs = classify_exclusions(answers.ot_exclude)
+    scope.exclude = Exclusions(hosts=ex_hosts, cidrs=ex_cidrs)
     scope_path.write_text(dump_scope(scope), encoding="utf-8")
 
     defaults = {AssetType.ENDPOINT: AssetDefaults(data_shelf_life_years=float(answers.shelf_life))}

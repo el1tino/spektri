@@ -195,3 +195,21 @@ def test_collectors_declare_only_allowlisted_data_classes() -> None:
 
 def test_third_party_collectors_are_off_by_default() -> None:
     assert set(load_collectors(allow_third_party=False)) == {"tls", "ssh"}
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [
+        RateLimits(rate=float("nan")),
+        RateLimits(rate=float("inf")),
+        RateLimits(timeout=float("nan")),
+        RateLimits(timeout=float("inf")),
+        RateLimits(jitter=float("nan")),
+    ],
+)
+def test_non_finite_rate_limits_are_refused_even_with_accept_load(limits: RateLimits) -> None:
+    """NaN compares false with everything: `--rate nan` used to switch rate limiting off
+    without --i-accept-load."""
+    for accept_load in (False, True):
+        with pytest.raises(SpektriError, match="finite"):
+            limits.check(accept_load)

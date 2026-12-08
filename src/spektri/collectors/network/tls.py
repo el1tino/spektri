@@ -74,6 +74,7 @@ class TLSResult:
     stdlib_cipher: str | None = None
     legacy_kex: str | None = None  # TLS <= 1.2 only: group from ServerKeyExchange
     legacy_kex_version: int | None = None
+    chain_error: str = ""  # why the certificate chain could not be described
     probes: int = 0
 
 
@@ -158,12 +159,21 @@ class TLSCollector(Collector):
         except ParseError as exc:
             ctx.record_coverage(self.name, ep.location, "error", f"unparseable response: {exc}")
             return []
+        except Exception as exc:  # one endpoint must never abort the whole scan
+            ctx.record_coverage(
+                self.name, ep.location, "error", f"internal error: {type(exc).__name__}: {exc}"
+            )
+            return []
         observations = self.observations(ep, result, ctx.run_id)
         detail = (
             f"{len(observations)} observations, {result.probes} connections, "
             f"TLS 1.3 {'yes' if result.tls13 else 'no'}"
         )
-        if not FULL_CHAIN:
+        if result.chain_error:
+            detail += f"; certificate chain unreadable: {result.chain_error}"
+        elif not result.chain:
+            detail += "; certificate chain not read"
+        elif not FULL_CHAIN:
             detail += "; leaf certificate only (Python 3.13+ reads the full chain)"
         ctx.record_coverage(self.name, ep.location, "ok", detail)
         return observations
@@ -290,8 +300,11 @@ class TLSCollector(Collector):
         except (OSError, ssl.SSLError, TimeoutError, starttls.StartTLSRefused, ParseError):
             return  # the legacy probe may still deliver the chain in plaintext
         if ders:
-            result.chain = x509info.describe_chain(ders, ep.sni)
-            result.chain_source = "handshake"
+            try:
+                result.chain = x509info.describe_chain(ders, ep.sni)
+                result.chain_source = "handshake"
+            except ParseError as exc:
+                result.chain_error = str(exc)
 
     async def _probe_versions(
         self, ep: AuthorizedEndpoint, ctx: CollectorContext, result: TLSResult
@@ -317,8 +330,12 @@ class TLSCollector(Collector):
                 result.legacy_kex = resp.key_exchange
                 result.legacy_kex_version = sh.version
             if want and resp.certificates:
-                result.chain = x509info.describe_chain(resp.certificates, ep.sni)
-                result.chain_source = "plaintext-tls12"
+                try:
+                    result.chain = x509info.describe_chain(resp.certificates, ep.sni)
+                    result.chain_source = "plaintext-tls12"
+                    result.chain_error = ""
+                except ParseError as exc:
+                    result.chain_error = str(exc)
             return sh.version, sh.cipher_suite
 
         got = await legacy(TLS12)

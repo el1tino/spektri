@@ -7,6 +7,7 @@ Defaults: 10 new connections per second overall, 1 concurrent connection per hos
 from __future__ import annotations
 
 import asyncio
+import math
 import random
 import time
 from collections.abc import AsyncIterator
@@ -30,6 +31,10 @@ class RateLimits:
 
     def check(self, accept_load: bool) -> None:
         """Refuse limits above the safe defaults unless the operator accepted the load."""
+        # NaN compares false with everything, so it would slip past both checks below and
+        # switch rate limiting off. Infinite values are refused for the same reason.
+        if not all(math.isfinite(v) for v in (self.rate, self.per_host, self.timeout, self.jitter)):
+            raise SpektriError("rate limits must be finite numbers")
         heavier = self.rate > DEFAULT_RATE or self.per_host > DEFAULT_PER_HOST
         if heavier and not accept_load:
             raise SpektriError(

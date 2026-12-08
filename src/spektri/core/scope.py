@@ -15,6 +15,7 @@ import fnmatch
 import hashlib
 import ipaddress
 import json
+import re
 import socket
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -27,9 +28,16 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from spektri.core import dnstxt
 from spektri.core.errors import ScopeFileError, ScopeViolation, TargetError
+from spektri.core.textio import read_text
 
 LARGE_SCOPE_ADDRESSES = 2**16  # larger than a /16 needs --confirm-large-scope
+# Even with --confirm-large-scope, CIDRs are expanded into targets only up to this many
+# addresses (a /12, or an IPv6 /108). Larger ranges, such as an IPv6 /64, can still
+# authorize hosts named with --target.
+MAX_ENUMERATED_ADDRESSES = 2**20
 PROOF_LABEL = "_spektri-scope"
+MAX_HOSTNAME = 253
+_LABEL = re.compile(r"^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$")
 
 PROTOCOLS = ("tls", "ssh", "smtp", "imap", "pop3", "ldap")
 DEFAULT_PROTOCOL_BY_PORT = {
@@ -49,11 +57,66 @@ def protocol_for_port(port: int) -> str:
     return DEFAULT_PROTOCOL_BY_PORT.get(port, "tls")
 
 
+def ip_literal(host: str) -> IpAddress | None:
+    try:
+        return ipaddress.ip_address(host)
+    except ValueError:
+        return None
+
+
+def normalise_host(text: str, *, allow_wildcard: bool = False) -> str:
+    """One spelling per host, so scope entries and targets compare equal.
+
+    IP literals become their canonical form (``0:0::1`` -> ``::1``); names become
+    lower-case ASCII (IDNA). Raises :class:`TargetError` for names that are not valid
+    DNS names, such as empty or over-long labels.
+    """
+    host = text.strip().rstrip(".")
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    literal = ip_literal(host)
+    if literal is not None:
+        return str(literal)
+    if not host:
+        raise TargetError(f"empty host in {text!r}")
+    labels = host.lower().split(".")
+    ascii_labels: list[str] = []
+    for label in labels:
+        if allow_wildcard and "*" in label:
+            check, ascii_label = label.replace("*", "a"), label
+        else:
+            try:
+                ascii_label = label.encode("idna").decode("ascii") if label else ""
+            except UnicodeError:
+                raise TargetError(f"invalid host name {text!r}") from None
+            check = ascii_label
+        if not _LABEL.match(check):
+            raise TargetError(
+                f"invalid host name {text!r}: each label needs 1-63 letters, digits, "
+                "hyphens or underscores"
+            )
+        ascii_labels.append(ascii_label)
+    name = ".".join(ascii_labels)
+    if len(name) > MAX_HOSTNAME:
+        raise TargetError(f"host name {text[:40]!r}... is longer than {MAX_HOSTNAME} characters")
+    return name
+
+
+def host_port(host: str, port: int) -> str:
+    """``host:port``, with IPv6 addresses in brackets."""
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+
+
 class EndpointSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
     host: str
     port: int = Field(ge=1, le=65535)
     protocol: str | None = None
+
+    @field_validator("host")
+    @classmethod
+    def _normal_host(cls, value: str) -> str:
+        return normalise_host(value)
 
     @field_validator("protocol")
     @classmethod
@@ -96,9 +159,10 @@ def parse_endpoint(text: str, default_port: int | None = None) -> EndpointSpec:
         host = text
     if not host.strip():
         raise TargetError(f"target {original!r} has no host")
+    host = normalise_host(host)
     try:
         port = int(port_text) if port_text else fallback
-        return EndpointSpec(host=host.strip().rstrip(".").lower(), port=port, protocol=protocol)
+        return EndpointSpec(host=host, port=port, protocol=protocol)
     except ValueError as exc:
         raise TargetError(
             f"cannot parse target {original!r}: expected HOST[:PORT] or proto://HOST:PORT"
@@ -121,14 +185,27 @@ class Targets(BaseModel):
 
     @field_validator("hosts")
     @classmethod
-    def _lower_hosts(cls, values: list[str]) -> list[str]:
-        return [v.strip().rstrip(".").lower() for v in values]
+    def _normal_hosts(cls, values: list[str]) -> list[str]:
+        return [normalise_host(v, allow_wildcard=True) for v in values]
+
+    @field_validator("endpoints")
+    @classmethod
+    def _valid_endpoints(cls, values: list[EndpointSpec | str]) -> list[EndpointSpec | str]:
+        for value in values:
+            if isinstance(value, str):
+                parse_endpoint(value)  # validate; the file keeps its own spelling
+        return values
 
 
 class Exclusions(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    hosts: list[str] = Field(default_factory=list)
+    hosts: list[str] = Field(default_factory=list)  # names, wildcards or IP addresses
     cidrs: list[str] = Field(default_factory=list)
+
+    @field_validator("hosts")
+    @classmethod
+    def _normal_hosts(cls, values: list[str]) -> list[str]:
+        return [normalise_host(v, allow_wildcard=True) for v in values]
 
     @field_validator("cidrs")
     @classmethod
@@ -159,7 +236,7 @@ class ScopeFile(BaseModel):
 
 def load_scope(path: Path) -> ScopeFile:
     try:
-        raw = path.read_text(encoding="utf-8")
+        raw = read_text(path)
     except OSError as exc:
         raise ScopeFileError(f"cannot read scope file {path}: {exc}") from exc
     try:
@@ -227,8 +304,7 @@ class AuthorizedEndpoint:
 
     @property
     def location(self) -> str:
-        host = f"[{self.host}]" if ":" in self.host else self.host
-        return f"{host}:{self.port}"
+        return host_port(self.host, self.port)
 
 
 def classify_address(ip: IpAddress) -> str:
@@ -269,9 +345,12 @@ class ScopeGuard:
         self._networks: list[IpNetwork] = [
             ipaddress.ip_network(c, strict=False) for c in self.scope.targets.cidrs
         ]
+        # An IP address under exclude.hosts excludes that address, exactly like a /32.
         self._excluded: list[IpNetwork] = [
             ipaddress.ip_network(c, strict=False) for c in self.scope.exclude.cidrs
-        ]
+        ] + [ipaddress.ip_network(h) for h in self.scope.exclude.hosts if ip_literal(h)]
+        # An IP address under targets.hosts approves that address, exactly like a /32.
+        self._listed_ips: set[str] = {h for h in self.scope.targets.hosts if ip_literal(h)}
         # Endpoints listed one by one authorize exactly that host and port (and protocol).
         self._endpoints: dict[tuple[str, int], EndpointSpec] = {}
         for item in self.scope.targets.endpoints:
@@ -313,7 +392,9 @@ class ScopeGuard:
         return any(_host_matches(host, pattern) for pattern in self.scope.exclude.hosts)
 
     def _ip_in_scope(self, ip: IpAddress) -> bool:
-        return any(ip in net for net in self._networks if net.version == ip.version)
+        return str(ip) in self._listed_ips or any(
+            ip in net for net in self._networks if net.version == ip.version
+        )
 
     def _ip_excluded(self, ip: IpAddress) -> bool:
         return any(ip in net for net in self._excluded if net.version == ip.version)
@@ -324,8 +405,11 @@ class ScopeGuard:
 
     def authorize(self, host: str, port: int, protocol: str | None = None) -> AuthorizedEndpoint:
         """Approve one endpoint or raise :class:`ScopeViolation`. Never connects."""
-        host = host.strip().rstrip(".").lower()
-        target = f"{host}:{port}"
+        try:
+            host = normalise_host(host)
+        except TargetError as exc:
+            raise self._refuse(host_port(host.strip(), port), str(exc)) from None
+        target = host_port(host, port)
         explicit = self._endpoints.get((host, port))
         proto = protocol or (explicit.protocol if explicit else None) or protocol_for_port(port)
         if proto not in PROTOCOLS:
@@ -343,7 +427,7 @@ class ScopeGuard:
             if self._ip_excluded(literal):
                 raise self._refuse(target, "address is excluded by scope")
             if not explicit and not self._ip_in_scope(literal):
-                raise self._refuse(target, "address is not in any scope CIDR")
+                raise self._refuse(target, "address is not listed in scope hosts or CIDRs")
             exposure = classify_address(literal)
             if exposure == "internet":
                 raise self._refuse(
@@ -357,7 +441,7 @@ class ScopeGuard:
                 raise self._refuse(target, "host is excluded by scope")
             try:
                 addresses = self.resolver(host)
-            except OSError as exc:
+            except (OSError, UnicodeError) as exc:
                 raise self._refuse(target, f"cannot resolve host: {exc}") from exc
             if not addresses:
                 raise self._refuse(target, "host does not resolve")
@@ -411,6 +495,13 @@ class ScopeGuard:
     # -- expansion ---------------------------------------------------------------------
     def planned_targets(self) -> list[EndpointSpec]:
         """Every endpoint the scope asks to scan: endpoints, hosts x ports, CIDRs x ports."""
+        total = sum(n.num_addresses for n in self._networks)
+        if total > MAX_ENUMERATED_ADDRESSES:
+            raise ScopeFileError(
+                f"the scope's CIDRs hold {total} addresses; Spektri expands at most "
+                f"{MAX_ENUMERATED_ADDRESSES} (a /12, or an IPv6 /108) into targets. "
+                "Name the targets with --target, or split the scope."
+            )
         specs: list[EndpointSpec] = []
         seen: set[tuple[str, int]] = set()
 

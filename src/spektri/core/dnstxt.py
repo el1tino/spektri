@@ -1,8 +1,9 @@
 """A minimal DNS TXT lookup over the system resolver, stdlib only.
 
-Used only for the scope proof record ``_spektri-scope.<domain>``. It sends one
-recursive query to the first nameserver in ``/etc/resolv.conf`` and parses the
-answer defensively: every malformed response raises :class:`ParseError`.
+Used only for the scope proof record ``_spektri-scope.<domain>``. It sends a recursive
+query to the system's nameservers (``/etc/resolv.conf``, or the registry on Windows;
+``SPEKTRI_DNS_SERVER`` overrides both) and parses the answer defensively: every
+malformed response raises :class:`ParseError`.
 """
 
 from __future__ import annotations
@@ -10,14 +11,22 @@ from __future__ import annotations
 import os
 import socket
 import struct
+import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from spektri.core.errors import ParseError
 
 TXT = 16
 CLASS_IN = 1
 MAX_POINTER_HOPS = 32
+MAX_SERVERS_TRIED = 3
+DNS_SERVER_ENV = "SPEKTRI_DNS_SERVER"
+WINDOWS_TCPIP_KEYS = (
+    r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters",
+    r"SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters",
+)
 
 TxtResolver = Callable[[str], list[str]]
 
@@ -99,7 +108,62 @@ def parse_txt_response(buf: bytes, query_id: int | None = None) -> tuple[list[st
     return results, truncated
 
 
+def _split_servers(value: object) -> list[str]:
+    """Registry and environment values list servers separated by spaces or commas."""
+    if not isinstance(value, str):
+        return []
+    return [v for v in value.replace(",", " ").split() if v]
+
+
+def windows_nameservers(registry: Any = None) -> list[str]:
+    """DNS servers from the Windows registry: static ones first, then DHCP-assigned ones,
+    globally and per network interface (the same places ``ipconfig /all`` reads)."""
+    if registry is None:
+        import winreg as registry  # noqa: PLC0415 - Windows only
+
+    servers: list[str] = []
+
+    def add_from(key: Any) -> None:
+        for name in ("NameServer", "DhcpNameServer"):
+            try:
+                value, _type = registry.QueryValueEx(key, name)
+            except OSError:
+                continue
+            servers.extend(s for s in _split_servers(value) if s not in servers)
+
+    for path in WINDOWS_TCPIP_KEYS:
+        try:
+            params = registry.OpenKey(registry.HKEY_LOCAL_MACHINE, path)
+        except OSError:
+            continue
+        with params:
+            add_from(params)
+            try:
+                interfaces = registry.OpenKey(params, "Interfaces")
+            except OSError:
+                continue
+            with interfaces:
+                index = 0
+                while True:
+                    try:
+                        name = registry.EnumKey(interfaces, index)
+                    except OSError:
+                        break
+                    index += 1
+                    try:
+                        with registry.OpenKey(interfaces, name) as interface:
+                            add_from(interface)
+                    except OSError:
+                        continue
+    return servers
+
+
 def system_nameservers(resolv_conf: Path = Path("/etc/resolv.conf")) -> list[str]:
+    override = _split_servers(os.environ.get(DNS_SERVER_ENV))
+    if override:
+        return override
+    if sys.platform == "win32":
+        return windows_nameservers()
     servers: list[str] = []
     try:
         text = resolv_conf.read_text(encoding="utf-8", errors="replace")
@@ -123,11 +187,26 @@ def _recv_exact(sock: socket.socket, n: int) -> bytes:
 
 
 def lookup_txt(name: str, timeout: float = 3.0, nameserver: str | None = None) -> list[str]:
-    """Look up TXT records for ``name``. Returns [] when none exist."""
+    """Look up TXT records for ``name``. Returns [] when none exist.
+
+    Tries up to three configured nameservers, so one stale or unreachable entry (common
+    for DHCP servers of networks the laptop has left) does not fail the lookup."""
     servers = [nameserver] if nameserver else system_nameservers()
     if not servers:
-        raise OSError("no DNS nameserver configured (/etc/resolv.conf)")
-    server = servers[0]
+        raise OSError(
+            f"no DNS nameserver found; set {DNS_SERVER_ENV} to the address of your DNS server"
+        )
+    error: Exception | None = None
+    for server in servers[:MAX_SERVERS_TRIED]:
+        try:
+            return _lookup_txt_at(name, server, timeout)
+        except (OSError, ParseError) as exc:
+            error = exc
+    assert error is not None
+    raise error
+
+
+def _lookup_txt_at(name: str, server: str, timeout: float) -> list[str]:
     qid = int.from_bytes(os.urandom(2), "big")
     query = build_query(name, TXT, qid)
     family = socket.AF_INET6 if ":" in server else socket.AF_INET

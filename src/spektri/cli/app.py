@@ -6,16 +6,17 @@ Exit codes: 0 no findings at or above ``--fail-on``; 1 findings at or above it;
 
 from __future__ import annotations
 
-import csv
 import os
 from datetime import UTC, date, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 import yaml
+from rich.markup import escape
 from rich.table import Table
+from rich.text import Text
 
 from spektri import __version__
 from spektri.cli import wizard
@@ -42,6 +43,7 @@ from spektri.core.ratelimit import RateLimits
 from spektri.core.redact import RedactionMode, Redactor
 from spektri.core.scope import PROOF_LABEL, ScopeGuard, load_scope, parse_endpoint, scope_summary
 from spektri.core.store import Store
+from spektri.core.textio import read_csv
 from spektri.policy.loader import import_bundle, load_file
 from spektri.report.context import ReportInputs, build_context
 from spektri.report.render import render_html, render_json, write_report
@@ -163,6 +165,7 @@ def _root(
 
 
 @app.command()
+@cli_errors
 def version() -> None:
     """Show the Spektri and policy versions."""
     console.print(f"spektri {__version__}")
@@ -205,7 +208,8 @@ def _print_outcome(outcome: ScanOutcome) -> None:
         f"\n[bold]Readiness {outcome.readiness.percent:.0f}%[/]  "
         + "  ".join(f"[{PRIORITY_STYLE[p]}]{p} {n}[/]" for p, n in counts.items())
         + f"   endpoints {ok} scanned, {len(failed)} unreachable, {len(outcome.refused)} refused"
-        f"   connections {outcome.connections}"
+        f"   connections {outcome.connections}",
+        markup=True,
     )
     open_findings = [f for f in outcome.findings if f.status is FindingStatus.OPEN]
     if open_findings:
@@ -214,7 +218,7 @@ def _print_outcome(outcome: ScanOutcome) -> None:
             table.add_column(col)
         for f in open_findings[:15]:
             table.add_row(
-                f"[{PRIORITY_STYLE[f.priority.value]}]{f.priority.value}[/]",
+                Text(f.priority.value, style=PRIORITY_STYLE[f.priority.value]),
                 str(f.score),
                 f.location,
                 f.title,
@@ -225,9 +229,16 @@ def _print_outcome(outcome: ScanOutcome) -> None:
         if len(open_findings) > 15:
             console.print(f"... and {len(open_findings) - 15} more (see the report)")
     for target, reason in outcome.refused:
-        err.print(f"[red]refused[/] {target}: {reason}", soft_wrap=True)
+        err.print(
+            f"[red]refused[/] {escape(target)}: {escape(reason)}", markup=True, soft_wrap=True
+        )
     for c in failed:
-        err.print(f"[yellow]{c.status}[/] {c.location} ({c.collector}): {c.detail}", soft_wrap=True)
+        err.print(
+            f"[yellow]{escape(c.status)}[/] {escape(c.location)} ({escape(c.collector)}): "
+            f"{escape(c.detail)}",
+            markup=True,
+            soft_wrap=True,
+        )
 
 
 def _write_reports(
@@ -304,7 +315,7 @@ def _do_scan(
     if outcome.refused:
         return EXIT_SCOPE
     if outcome.coverage and not any(c.status == "ok" for c in outcome.coverage):
-        err.print("[bold red]error:[/] no target could be scanned")
+        err.print("[bold red]error:[/] no target could be scanned", markup=True)
         return EXIT_ERROR
     return EXIT_THRESHOLD if _threshold_hit(outcome, fail_on) else EXIT_OK
 
@@ -458,8 +469,9 @@ def plan(run: RunOpt = None, profile: ProfileOpt = None) -> None:
         )
     for wave in ctx["waves"]:
         console.print(
-            f"\n[bold]Wave {wave['wave']}: {wave['title']}[/] ({wave['when']}, "
-            f"{wave['findings']} open findings)"
+            f"\n[bold]Wave {wave['wave']}: {escape(wave['title'])}[/] ({escape(wave['when'])}, "
+            f"{wave['findings']} open findings)",
+            markup=True,
         )
         if not wave["actions"]:
             console.print("  nothing to do")
@@ -468,8 +480,9 @@ def plan(run: RunOpt = None, profile: ProfileOpt = None) -> None:
             where = ", ".join(action["locations"][:4])
             more = f" +{len(action['locations']) - 4}" if len(action["locations"]) > 4 else ""
             console.print(
-                f"  [{style}]{action['top_priority']}[/] {action['action']} "
-                f"({action['count']}): {where}{more}"
+                f"  [{style}]{action['top_priority']}[/] {escape(action['action'])} "
+                f"({action['count']}): {escape(where)}{more}",
+                markup=True,
             )
 
 
@@ -640,11 +653,12 @@ def policy_show(profile: ProfileOpt = None) -> None:
     loaded, effective = load_policy(profile)
     bundle = loaded.bundle
     fields = loaded.verification.comment_fields()
-    console.print(f"[bold]{bundle.title}[/]")
+    console.print(f"[bold]{escape(bundle.title)}[/]", markup=True)
     console.print(f"version     {loaded.version}  ({loaded.origin})")
     console.print(
         f"issued      {bundle.issued_at:%Y-%m-%d}   expires {bundle.expires_at:%Y-%m-%d}"
-        + ("  [red]EXPIRED[/]" if loaded.expired else "")
+        + ("  [red]EXPIRED[/]" if loaded.expired else ""),
+        markup=True,
     )
     console.print(f"sha256      {loaded.sha256}")
     console.print(
@@ -694,7 +708,10 @@ def policy_explain(
     if rule is not None:
         rem = next((r for r in bundle.remediations if r.id == rule.remediation), None)
         refs = bundle.mappings.rules.get(rule.id, [])
-        console.print(f"[bold]{rule.id}[/] {rule.title}\n{rule.description}\n")
+        console.print(
+            f"[bold]{escape(rule.id)}[/] {escape(rule.title)}\n{escape(rule.description)}\n",
+            markup=True,
+        )
         console.print(
             yaml.safe_dump(
                 {
@@ -724,7 +741,8 @@ def policy_explain(
     if alg is None:
         raise SpektriError(f"no rule or algorithm called {item!r}")
     status = effective.status(alg.id)
-    console.print(f"[bold]{alg.id}[/] status [{STATUS_STYLE.get(status, '')}]{status}[/]")
+    style = STATUS_STYLE.get(status, "default")
+    console.print(f"[bold]{escape(alg.id)}[/] status [{style}]{escape(status)}[/]", markup=True)
     console.print(yaml.safe_dump(alg.model_dump(mode="json", exclude_none=True), sort_keys=False))
 
 
@@ -810,10 +828,12 @@ def assets_import(
     )
 
     existing = load_assets(output) if output.exists() and not force else AssetsFile()
-    with csv_file.open(newline="", encoding="utf-8") as fh:
-        rows = list(csv.DictReader(fh))
+    rows = read_csv(csv_file).rows
     for row in rows:
-        data = {k.strip(): v.strip() for k, v in row.items() if k and v and v.strip()}
+        data: dict[str, Any] = {k: v for k, v in row.items() if v}
+        for field in ("type", "criticality", "exposure", "upgradability"):
+            if field in data:
+                data[field] = data[field].lower()  # spreadsheets write "High"
         if "match" in data:
             data["match"] = [
                 m.strip() for m in data["match"].replace(";", ",").split(",") if m.strip()
@@ -855,7 +875,7 @@ def audit_verify() -> None:
     if ok:
         console.print(f"OK  {message}")
     else:
-        err.print(f"[bold red]TAMPERED[/] {message}")
+        err.print(f"[bold red]TAMPERED[/] {escape(message)}", markup=True)
         raise typer.Exit(EXIT_ERROR)
 
 
@@ -889,6 +909,7 @@ def scope_show(scope: ScopeOpt = DEFAULT_SCOPE) -> None:
 
 
 @app.command("where")
+@cli_errors
 def where() -> None:
     """Show where Spektri keeps its data."""
     console.print(f"data      {data_dir()}")
@@ -897,7 +918,13 @@ def where() -> None:
 
 
 def main() -> None:
-    app()
+    # Commands map errors to exit codes themselves (cli_errors); this is the last resort,
+    # so that nothing can crash with exit 1, which means "findings" to a CI gate.
+    try:
+        app()
+    except Exception as exc:
+        err.print(f"internal error: {type(exc).__name__}: {exc}")
+        raise SystemExit(EXIT_ERROR) from None
 
 
 if __name__ == "__main__":

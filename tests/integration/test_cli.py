@@ -151,3 +151,121 @@ def test_scan_report_accept_audit_round_trip(tmp_path: Path, pki_p256: PKI) -> N
     assert "risk.accept" in out and "report.export" in out
     assert cli("purge", "--keep", "1")[0] == 0
     assert cli("purge")[0] == 2
+
+
+# --- regressions -------------------------------------------------------------------------
+def _init(tmp_path: Path, *extra: str) -> Path:
+    code, out = cli(
+        "init", "--dir", str(tmp_path), "-y", "--no-scan", "--approver", "A", "--ticket", "T",
+        *extra,
+    )  # fmt: skip
+    assert code == 0, out
+    return tmp_path / "scope.yaml"
+
+
+@pytest.mark.network
+def test_ip_targets_from_init_are_scanned_not_refused(tmp_path: Path, pki_p256: PKI) -> None:
+    tls = TLSServer(host="127.0.0.2", context=tls_context(pki_p256))
+    with running(tls):
+        scope = _init(tmp_path, "--target", "127.0.0.2", "--port", str(tls.port))
+        data = tmp_path / "r.json"
+        code, out = cli("scan", "network", "--scope", str(scope), "--json", str(data))
+    assert code == 0, out
+    coverage = json.loads(data.read_text())["coverage"]
+    assert [c["status"] for c in coverage] == ["ok"]
+    assert tls.connections > 0
+
+
+def test_ot_exclusion_with_a_port_is_kept(tmp_path: Path) -> None:
+    scope = _init(
+        tmp_path, "--target", "10.20.0.0/29", "--ot-exclude", "10.20.0.5:502",
+        "--ot-exclude", "plc.lab:102",
+    )  # fmt: skip
+    text = scope.read_text()
+    assert "10.20.0.5/32" in text and "plc.lab" in text
+    code, out = cli("scope", "show", "--scope", str(scope))
+    assert code == 0 and "10.20.0.5:" not in out
+
+
+class _MarkupSMTP:
+    """An SMTP server whose greeting is Rich markup."""
+
+    def __init__(self) -> None:
+        import socket
+        import threading
+
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(8)
+        self.port = self.sock.getsockname()[1]
+
+        def serve() -> None:
+            while True:
+                try:
+                    conn, _ = self.sock.accept()
+                except OSError:
+                    return
+                with conn:
+                    conn.sendall(b"[/bold] [link=http://x]hi\r\n")
+
+        threading.Thread(target=serve, daemon=True).start()
+
+
+@pytest.mark.network
+def test_server_text_that_looks_like_markup_cannot_crash_the_output(tmp_path: Path) -> None:
+    server = _MarkupSMTP()
+    try:
+        scope = _init(tmp_path, "--target", f"smtp://127.0.0.1:{server.port}")
+        report = tmp_path / "r.html"
+        code, out = cli("scan", "network", "--scope", str(scope), "-o", str(report))
+    finally:
+        server.sock.close()
+    assert code == 2, out  # nothing could be scanned; not a crash (exit 1)
+    assert "[/bold]" in out and report.exists()
+
+
+def test_error_text_with_markup_is_printed_literally() -> None:
+    code, out = cli("scope", "show", "--scope", "[/x].yaml")
+    assert code == 3 and "[/x].yaml" in out
+
+
+def test_unexpected_errors_exit_2_not_1(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exit 1 means 'findings at or above --fail-on'; a crash must not look like that."""
+    from spektri.cli import app as app_module
+
+    def boom() -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(app_module, "data_dir", boom)
+    result = runner.invoke(app, ["--allow-root", "where"])
+    assert result.exit_code == 2
+    assert "internal error" in result.output and "boom" in result.output
+
+
+@pytest.mark.parametrize(
+    ("name", "data"),
+    [
+        ("excel-utf8.csv", "﻿name,match,owner,criticality\r\nWeb,www.lab,Mari Metsä,high\r\n"),
+        ("excel-fi.csv", "﻿name;match;owner;criticality\r\nWeb;www.lab;Mari Metsä;High\r\n"),
+        ("excel-ansi.csv", b"name;match;owner\r\nWeb;www.lab;Mari Mets\xe4\r\n"),
+        ("unicode.txt", "name\tmatch\towner\r\nWeb\twww.lab\tMari Metsä\r\n".encode("utf-16")),
+    ],
+)
+def test_assets_import_reads_spreadsheet_csv(tmp_path: Path, name: str, data: str | bytes) -> None:
+    src = tmp_path / name
+    if isinstance(data, str):
+        src.write_text(data, encoding="utf-8")
+    else:
+        src.write_bytes(data)
+    out = tmp_path / "assets.yaml"
+    code, text = cli("assets", "import", str(src), "-o", str(out))
+    assert code == 0, text
+    written = out.read_text(encoding="utf-8")
+    assert "name: Web" in written and "Mari Metsä" in written and "www.lab" in written
+
+
+def test_init_reads_semicolon_csv_with_bom(tmp_path: Path) -> None:
+    src = tmp_path / "targets.csv"
+    src.write_text("﻿target;owner\r\n10.0.0.1;Mari\r\n", encoding="utf-8")
+    scope = _init(tmp_path / "out", "--targets-csv", str(src))
+    assert "10.0.0.1" in scope.read_text()

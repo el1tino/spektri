@@ -75,5 +75,7 @@ def write_report(content: str, path: Path) -> None:
     """Reports contain inventory data: create them owner-readable only."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # The mode above applies only to new files; tighten one that already existed too.
+    os.chmod(path, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(content)

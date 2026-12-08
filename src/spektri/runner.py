@@ -19,7 +19,7 @@ from spektri.core.audit import AuditLog, operator_name
 from spektri.core.errors import ScopeViolation
 from spektri.core.models import Asset, CoverageRecord, Finding, Observation, ScanRun
 from spektri.core.ratelimit import RateLimiter, RateLimits
-from spektri.core.scope import AuthorizedEndpoint, EndpointSpec, ScopeGuard
+from spektri.core.scope import AuthorizedEndpoint, EndpointSpec, ScopeGuard, host_port
 from spektri.core.store import DEFAULT_KEEP_RUNS, Store
 from spektri.policy.effective import EffectivePolicy
 from spektri.policy.loader import LoadedPolicy
@@ -66,7 +66,7 @@ def authorize_all(
     approved: list[AuthorizedEndpoint] = []
     refused: list[tuple[str, str]] = []
     for spec in specs:
-        target = f"{spec.host}:{spec.port}"
+        target = host_port(spec.host, spec.port)
         try:
             approved.append(guard.authorize(spec.host, spec.port, spec.protocol))
         except ScopeViolation as exc:

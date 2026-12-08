@@ -10,7 +10,7 @@ from typing import Any
 
 from spektri import __version__
 from spektri.core.models import Asset, Finding, FindingStatus, Observation, Priority, Role, ScanRun
-from spektri.core.redact import Redactor
+from spektri.core.redact import Redactor, dn_hostnames
 from spektri.core.store import Store
 from spektri.policy.effective import EffectivePolicy
 from spektri.policy.loader import LoadedPolicy
@@ -59,6 +59,10 @@ def build_context(
     bundle = policy.bundle
     hosts = sorted({o.host for o in inputs.observations if o.host})
     hosts += [c["location"].rpartition(":")[0] for c in inputs.coverage]
+    for cert_obs in inputs.observations:
+        if cert_obs.role is Role.CERTIFICATE:
+            hosts += dn_hostnames(str(cert_obs.params.get("subject", "")))
+            hosts += dn_hostnames(str(cert_obs.params.get("issuer", "")))
 
     def loc(value: str) -> str:
         return redactor.location(value)
@@ -127,7 +131,7 @@ def build_context(
                 "risk_acceptance": {
                     **f.risk_acceptance.model_dump(mode="json"),
                     "owner": redactor.person(f.risk_acceptance.owner),
-                    "reason": text(f.risk_acceptance.reason),
+                    "reason": redactor.free_text(f.risk_acceptance.reason),
                 }
                 if f.risk_acceptance
                 else None,

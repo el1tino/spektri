@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import socket
 import ssl
 import time
 from collections.abc import Iterator
@@ -19,8 +20,11 @@ import pytest
 
 from conftest import AS_OF
 from spektri.collectors.base import CollectorContext, builtin_collectors
+from spektri.collectors.network import x509info
+from spektri.collectors.network.tls import TLSCollector
 from spektri.core import net
 from spektri.core.audit import AuditLog
+from spektri.core.errors import ParseError
 from spektri.core.models import Observation, Role
 from spektri.core.ratelimit import RateLimiter, RateLimits
 from spektri.core.scope import ScopeGuard, default_scope, parse_endpoint
@@ -36,6 +40,7 @@ from support import (
     SMTPServer,
     SSHServer,
     TLSServer,
+    _Server,
     requires_full_chain,
     requires_mlkem,
     running,
@@ -249,3 +254,67 @@ def test_fifty_endpoints_in_under_sixty_seconds(scan, pki_p384: PKI) -> None:  #
     ok = [c for c in result.outcome.coverage if c.status == "ok"]
     assert len(ok) == 50
     assert elapsed < 60, f"50 endpoints took {elapsed:.1f}s"
+
+
+# --- regressions -------------------------------------------------------------------------
+class TricklingSSHServer(_Server):
+    """Sends a pre-banner line every 0.15 s, always just inside the read timeout."""
+
+    def _serve(self, conn: socket.socket) -> None:
+        conn.settimeout(5)
+        with conn:
+            for _ in range(60):
+                try:
+                    conn.sendall(b"please wait\r\n")
+                except OSError:
+                    return
+                time.sleep(0.15)
+
+
+def test_trickling_ssh_server_cannot_hold_the_probe(scan) -> None:  # type: ignore[no-untyped-def]
+    server = TricklingSSHServer()
+    limits = RateLimits(rate=200, per_host=1, timeout=0.3, jitter=0)
+    with running(server):
+        start = time.monotonic()
+        result = scan([f"ssh://{server.endpoint}"], limits=limits)
+        elapsed = time.monotonic() - start
+    assert result.coverage(server.endpoint) == "timeout"
+    assert elapsed < 3, f"the probe was held for {elapsed:.1f}s"
+
+
+def test_one_failing_endpoint_does_not_abort_the_scan(
+    scan, pki_p384: PKI, monkeypatch: pytest.MonkeyPatch
+) -> None:  # type: ignore[no-untyped-def]
+    broken = TLSServer(context=tls_context(pki_p384))
+    healthy = TLSServer(host="127.0.0.2", context=tls_context(pki_p384))
+    real_probe = TLSCollector.probe
+
+    async def probe(self, ep, ctx):  # type: ignore[no-untyped-def]
+        if ep.location == broken.endpoint:
+            raise RuntimeError("unexpected")
+        return await real_probe(self, ep, ctx)
+
+    monkeypatch.setattr(TLSCollector, "probe", probe)
+    with running(broken, healthy):
+        result = scan([f"tls://{broken.endpoint}", f"tls://{healthy.endpoint}"])
+    assert result.coverage(broken.endpoint) == "error"
+    assert result.coverage(healthy.endpoint) == "ok"
+    assert result.negotiated(healthy.endpoint)
+
+
+def test_unreadable_chain_keeps_the_other_tls_results(
+    scan, pki_p384: PKI, monkeypatch: pytest.MonkeyPatch
+) -> None:  # type: ignore[no-untyped-def]
+    """A malformed certificate used to raise ValueError and abort the whole scan."""
+
+    def broken_chain(ders, host, use_trust_store=True):  # type: ignore[no-untyped-def]
+        raise ParseError("cannot parse certificate #0: bad SAN")
+
+    monkeypatch.setattr(x509info, "describe_chain", broken_chain)
+    server = TLSServer(context=tls_context(pki_p384))
+    with running(server):
+        result = scan([f"tls://{server.endpoint}"])
+    assert result.coverage(server.endpoint) == "ok"
+    assert result.negotiated(server.endpoint)
+    detail = next(c.detail for c in result.outcome.coverage if c.location == server.endpoint)
+    assert "certificate chain unreadable" in detail
