@@ -37,7 +37,16 @@ python -m pip install -e ".[dev]"
 If `Activate.ps1` is blocked, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
 once and try again. If `.venv` already exists from earlier, skip the `venv` line.
 
-Check that this Python can make ML-DSA keys (it prints `ML-DSA OK`):
+Git on Windows may have checked out the policy bundle with Windows line endings, which
+breaks its signature. Restore the signed files byte for byte (once is enough; the
+repository's `.gitattributes` keeps them that way from now on):
+
+```powershell
+Remove-Item src\spektri\policy\bundles\*, src\spektri\policy\keys\*
+git checkout -- src/spektri/policy/bundles src/spektri/policy/keys
+```
+
+Check that everything is ready. It must print `ML-DSA OK` and `bundle OK`:
 
 ```powershell
 python tools\policy_sign.py check
@@ -65,14 +74,15 @@ network. Then check and commit only the public half:
 
 ```powershell
 python tools\release_check.py
-python -m pytest -q -m "not slow"
+python tools\policy_sign.py check
 git add src/spektri/policy/keys/keyring.json src/spektri/policy/bundles
 git status
 git commit -S -m "Pin the release policy signing keys"
 git push
 ```
 
-`git status` must list only `keyring.json` and the `.minisig` and `.mldsa65.sig` files.
+`release_check` must print `release checks passed`. `git status` must list only
+`keyring.json` and the `.minisig` and `.mldsa65.sig` files.
 `.gitignore` blocks `*.pem` and `*.keyid`, but check anyway: a private key in the
 repository has to be treated as compromised and replaced.
 

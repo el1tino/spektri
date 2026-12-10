@@ -68,3 +68,39 @@ def test_the_repository_keyring_is_checked(release_check: ModuleType) -> None:
     """Today the pinned keyring is the development one, so a release must fail."""
     found = release_check.problems(None)
     assert any("DEVELOPMENT" in p for p in found) == Keyring.pinned().development
+
+
+@pytest.fixture(scope="module")
+def policy_sign() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("policy_sign", ROOT / "tools/policy_sign.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["policy_sign"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_signing_refuses_a_bundle_with_windows_line_endings(
+    policy_sign: ModuleType, tmp_path: Path
+) -> None:
+    bundle = next(BUNDLES.glob("spektri-policy-*.yaml"))
+    crlf = tmp_path / bundle.name
+    crlf.write_bytes(bundle.read_bytes().replace(b"\n", b"\r\n"))
+    with pytest.raises(policy_sign.ToolError, match="CRLF") as refused:
+        policy_sign.sign(SigningKeys.generate(), crlf)
+    assert "git checkout -- src/spektri/policy/bundles" in str(refused.value)  # the fix
+    assert not (tmp_path / f"{bundle.name}.minisig").exists()
+
+
+def test_git_never_converts_line_endings_of_signed_files() -> None:
+    if shutil.which("git") is None or not (ROOT / ".git").exists():
+        pytest.skip("not a git checkout")
+    import subprocess
+
+    paths = [str(p.relative_to(ROOT)) for p in BUNDLES.iterdir()]
+    paths.append("src/spektri/policy/keys/keyring.json")
+    out = subprocess.run(
+        ["git", "check-attr", "text", "--", *paths],
+        cwd=ROOT, capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    assert out.count(": text: unset") == len(paths), out

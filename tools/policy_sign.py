@@ -1,6 +1,6 @@
 """Maintainer tool: policy schema, signing keys and bundle signatures.
 
-    python tools/policy_sign.py check                 # can this Python make the keys?
+    python tools/policy_sign.py check                 # ready for keygen? (ML-DSA, bundles)
     python tools/policy_sign.py schema                # regenerate policy/schema.json
     python tools/policy_sign.py keygen KEYDIR         # release keys: pin them, sign all bundles
     python tools/policy_sign.py sign KEYDIR [BUNDLE]  # sign one bundle, or all built-in ones
@@ -89,22 +89,51 @@ def write_schema() -> None:
     schema = PolicyBundle.model_json_schema(by_alias=True)
     schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
     schema["$id"] = "https://github.com/el1tino/spektri/policy/schema.json"
-    (POLICY_DIR / "schema.json").write_text(json.dumps(schema, indent=2, sort_keys=True) + "\n")
+    text = json.dumps(schema, indent=2, sort_keys=True) + "\n"
+    (POLICY_DIR / "schema.json").write_text(text, encoding="utf-8", newline="\n")
     print("wrote", POLICY_DIR / "schema.json")
 
 
 def pin(keys: SigningKeys, development: bool) -> None:
     KEYRING.parent.mkdir(parents=True, exist_ok=True)
     data = keys.keyring_json(development, DEV_NOTE if development else "Release keys.")
-    KEYRING.write_text(json.dumps(data, indent=2) + "\n")
+    KEYRING.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
     print("pinned public keys in", KEYRING)
 
 
+CRLF_FIX = (
+    "{name} has Windows line endings (CRLF), so its signature would not match the file "
+    "in the repository. Restore it with LF line endings, then run this again:\n"
+    "  git pull\n"
+    "  Remove-Item src\\spektri\\policy\\bundles\\*, src\\spektri\\policy\\keys\\*\n"
+    "  git checkout -- src/spektri/policy/bundles src/spektri/policy/keys"
+)
+
+
+def require_lf(bundle: Path) -> bytes:
+    data = bundle.read_bytes()
+    if b"\r" in data:
+        raise ToolError(CRLF_FIX.format(name=bundle.name))
+    return data
+
+
+def check_bundles() -> None:
+    """Every built-in bundle has LF line endings and verifies with the pinned keyring."""
+    keyring = Keyring.from_json(KEYRING.read_text(encoding="utf-8"))
+    for bundle in builtin_bundles():
+        require_lf(bundle)
+        try:
+            loaded = load_file(bundle, keyring)
+        except Exception as exc:
+            raise ToolError(f"{bundle.name} does not verify: {exc}") from exc
+        print(f"bundle OK: {loaded.version}")
+
+
 def sign(keys: SigningKeys, bundle: Path) -> None:
-    version = parse_bundle(bundle.read_bytes()).policy_version
+    version = parse_bundle(require_lf(bundle)).policy_version
     for path in sign_bundle(bundle, keys, version):
         print("wrote", path)
-    loaded = load_file(bundle, Keyring.from_json(KEYRING.read_text()))
+    loaded = load_file(bundle, Keyring.from_json(KEYRING.read_text(encoding="utf-8")))
     print(f"verified {loaded.version} sha256={loaded.sha256}")
 
 
@@ -117,6 +146,7 @@ def main(argv: list[str]) -> int:
         if command == "check" and not args:
             require_mldsa()
             print("ML-DSA OK: this Python can create and use the release keys")
+            check_bundles()
         elif command == "schema" and not args:
             write_schema()
         elif command == "keygen" and len(args) == 1:
@@ -124,6 +154,8 @@ def main(argv: list[str]) -> int:
             if any((keydir / name).exists() for name in KEY_FILES):
                 raise ToolError(f"{keydir} already holds keys; use an empty directory")
             require_mldsa()
+            for bundle in builtin_bundles():
+                require_lf(bundle)  # before any key is written
             keys = SigningKeys.generate()
             keys.save(keydir, passphrase(confirm=True))
             print("wrote the private keys to", keydir)

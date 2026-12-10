@@ -1,0 +1,4 @@
+# Policy bundles and their signatures are verified byte for byte. Git must never change
+# their line endings, or a Windows checkout (core.autocrlf) breaks every signature.
+src/spektri/policy/bundles/** -text
+src/spektri/policy/keys/** -text

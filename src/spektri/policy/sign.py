@@ -59,7 +59,7 @@ class SigningKeys:
             fd = os.open(directory / name, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600)
             with os.fdopen(fd, "wb") as handle:
                 handle.write(pem)
-        (directory / "ed25519.keyid").write_text(self.ed25519_key_id.hex())
+        (directory / "ed25519.keyid").write_text(self.ed25519_key_id.hex(), encoding="ascii")
 
     @classmethod
     def load(cls, directory: Path, passphrase: bytes | None) -> SigningKeys:
@@ -85,6 +85,8 @@ def sign_bundle(bundle_path: Path, keys: SigningKeys, version: str) -> tuple[Pat
     comment = trusted_comment(bundle_path, version)
     ed_path = bundle_path.with_name(bundle_path.name + ".minisig")
     ml_path = bundle_path.with_name(bundle_path.name + ".mldsa65.sig")
-    ed_path.write_text(minisign.sign(data, keys.ed25519, keys.ed25519_key_id, comment))
-    ml_path.write_text(mldsa_sign(data, keys.mldsa65, comment))
+    # newline="\n": the same bytes on every platform (Windows would write CRLF).
+    ed_sig = minisign.sign(data, keys.ed25519, keys.ed25519_key_id, comment)
+    ed_path.write_text(ed_sig, encoding="utf-8", newline="\n")
+    ml_path.write_text(mldsa_sign(data, keys.mldsa65, comment), encoding="utf-8", newline="\n")
     return ed_path, ml_path
