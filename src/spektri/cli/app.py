@@ -321,7 +321,7 @@ def _do_scan(
     )
     console.print(
         f"Scanning {plural(len(specs), 'target')} under scope '{scope.name}' "
-        f"(sha256 {guard.scope_sha256[:16]}…), policy {loaded.version}"
+        f"(sha256 {guard.scope_sha256[:16]}...), policy {loaded.version}"
     )
     with open_store() as store:
         outcome = run_network_scan(
@@ -487,7 +487,7 @@ def report(
 def export(
     output: Annotated[
         Path | None,
-        typer.Option("--output", "-o", help="Zip to write (default: spektri-results-….zip)."),
+        typer.Option("--output", "-o", help="Zip to write (default: spektri-results-DATE-RUN.zip)"),
     ] = None,
     redact: Annotated[
         RedactionMode,
