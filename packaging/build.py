@@ -84,6 +84,7 @@ def version_file(work: Path, version: str) -> Path:
 
 
 def build(work: Path, version: str) -> Path:
+    work.mkdir(parents=True, exist_ok=True)
     args = [
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir",
         "--console", "--noupx", "--name", "spektri",
