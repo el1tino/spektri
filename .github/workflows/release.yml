@@ -62,7 +62,7 @@ jobs:
         env:
           LABEL: ${{ github.ref_type != 'tag' && 'preview' || '' }}
         run: python packaging/build.py --out release --label "$LABEL"
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6
         with:
           name: spektri-${{ matrix.platform }}
           path: release/
