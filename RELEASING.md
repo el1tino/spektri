@@ -1,8 +1,8 @@
 # Releasing Spektri
 
 Only the owner releases Spektri, from the owner's own GitHub account, with signed commits
-and tags. The `release-guard` workflow checks every `v*` tag and fails while anything
-below is missing.
+and tags. The `release` workflow checks every `v*` tag, fails while anything below is
+missing, and then builds and tests the downloads for Windows, macOS and Linux.
 
 ## 1. Replace the development policy keys (once, before the first release)
 
@@ -21,6 +21,8 @@ You need:
 - the computer you normally work on, with this repository and Python 3.12 or newer;
 - two USB drives encrypted with BitLocker To Go (right-click the drive in Explorer, then
   *Turn on BitLocker*): one for the keys, one as a backup. Below, the key drive is `E:`.
+  Windows Home cannot turn BitLocker on. The private keys are still encrypted with your
+  passphrase, so plain USB drives kept somewhere safe are acceptable there.
 
 In Windows PowerShell (run each line on its own; PowerShell 5.1 has no `&&`):
 
@@ -33,7 +35,13 @@ python -m pip install -e ".[dev]"
 ```
 
 If `Activate.ps1` is blocked, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
-once and try again.
+once and try again. If `.venv` already exists from earlier, skip the `venv` line.
+
+Check that this Python can make ML-DSA keys (it prints `ML-DSA OK`):
+
+```powershell
+python tools\policy_sign.py check
+```
 
 Now disconnect from the network (turn off Wi-Fi or unplug the cable), plug in the key
 drive and run:
@@ -96,5 +104,35 @@ Without the bundle argument it re-signs every built-in bundle.
    ```
 
    `-s` signs the tag with the same SSH key that signs your commits.
-5. Wait for the `release-guard` workflow on the tag to pass, then publish the release on
-   GitHub from your account. Release notes carry no AI attribution lines.
+
+## 4. Publish the downloads
+
+The `release` workflow on the tag checks the release, then builds the program on
+Windows, macOS and Linux. Each build is tested the way a client uses it: an assessment
+pack with the new program is unzipped and run through its double-click launcher
+against a test server on the runner. The workflow uploads the files as run artifacts
+and stops there: the owner publishes the release, so it carries the owner's account.
+
+When the run is green, either:
+
+- **On github.com:** open the run (Actions, *release*, the tag's run), download the
+  three artifacts at the bottom and unzip each. That gives a
+  `spektri-0.1.0-PLATFORM.zip` and its `.sha256` file per platform. Then open
+  Releases, *Draft a new release*, choose the tag, drag in all six files, write the
+  notes and publish.
+- **With the GitHub CLI** (`winget install GitHub.cli`, then `gh auth login` once).
+  Write the release notes in `notes.md` first, then:
+
+  ```powershell
+  gh run download --repo el1tino/spektri --dir release-files (gh run list --repo el1tino/spektri --workflow release --branch v0.1.0 --limit 1 --json databaseId --jq ".[0].databaseId")
+  gh release create v0.1.0 (Get-ChildItem release-files -Recurse -File).FullName --repo el1tino/spektri --verify-tag --title "Spektri 0.1.0" --notes-file notes.md
+  ```
+
+Release notes carry no AI attribution lines.
+
+To try the builds before a release, run the workflow by hand (Actions, *release*, *Run
+workflow*). It builds `preview` files even while the development keys are pinned.
+
+The builds are not code-signed yet, so Windows SmartScreen and macOS Gatekeeper warn on
+first start. A code-signing certificate in the owner's name removes the Windows
+warning; signing would then be added to `packaging/build.py`.

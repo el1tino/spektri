@@ -1,0 +1,70 @@
+name: release
+
+# On a v* tag: check the release (signing keys, bundles, version), then build the
+# standalone downloads for Windows, macOS and Linux. Each build is tested end to end the
+# way a client uses it: an assessment pack with the new program, unzipped and run
+# through its double-click launcher against a TLS server on the runner's loopback.
+#
+# The workflow only uploads the files as run artifacts. The owner downloads them and
+# publishes the GitHub release from their own account (RELEASING.md), so no release is
+# ever created by a bot identity. A manual run builds "preview" files even while the
+# development keys are pinned, to try the builds out.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python -m pip install .
+      - name: Release checks
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: python tools/release_check.py $TAG
+
+  build:
+    needs: release-check
+    # A tag builds only after the release checks pass; a manual run builds previews anyway.
+    if: ${{ !cancelled() && (needs.release-check.result == 'success' || github.event_name == 'workflow_dispatch') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            platform: windows-x64
+          - os: macos-15
+            platform: macos-arm64
+          - os: ubuntu-22.04   # the oldest glibc available: the Linux build runs on newer ones too
+            platform: linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python -m pip install . -r packaging/requirements.txt
+      - name: Build, test end to end, archive
+        shell: bash
+        env:
+          LABEL: ${{ github.ref_type != 'tag' && 'preview' || '' }}
+        run: python packaging/build.py --out release --label "$LABEL"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: spektri-${{ matrix.platform }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 30

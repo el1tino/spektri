@@ -1,0 +1,4 @@
+# Build tools for the standalone downloads (packaging/build.py). Exact versions:
+# Dependabot proposes updates.
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11

@@ -33,3 +33,7 @@ spektri-keys/
 
 # Local Claude Code settings (the shared .claude/settings.json is committed)
 .claude/settings.local.json
+
+# Standalone builds (packaging/build.py) and downloaded release files
+/release/
+/release-files/
