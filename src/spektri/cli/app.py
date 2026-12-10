@@ -7,6 +7,7 @@ Exit codes: 0 no findings at or above ``--fail-on``; 1 findings at or above it;
 from __future__ import annotations
 
 import os
+import sys
 from datetime import UTC, date, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -19,7 +20,7 @@ from rich.table import Table
 from rich.text import Text
 
 from spektri import __version__
-from spektri.cli import wizard
+from spektri.cli import guided, wizard
 from spektri.cli.common import (
     DEFAULT_ASSETS,
     DEFAULT_SCOPE,
@@ -36,12 +37,29 @@ from spektri.cli.common import (
     refuse_root,
     settings,
 )
-from spektri.core.errors import EXIT_ERROR, EXIT_OK, EXIT_SCOPE, EXIT_THRESHOLD, SpektriError
+from spektri.cli.export import default_export_path, export_run
+from spektri.cli.pack import build_pack, load_pack
+from spektri.core.errors import (
+    EXIT_ERROR,
+    EXIT_OK,
+    EXIT_SCOPE,
+    EXIT_THRESHOLD,
+    ScopeFileError,
+    SpektriError,
+)
 from spektri.core.models import FindingStatus, RiskAcceptance, ScanRun
 from spektri.core.paths import data_dir, db_path, installed_policy_dir
 from spektri.core.ratelimit import RateLimits
 from spektri.core.redact import RedactionMode, Redactor
-from spektri.core.scope import PROOF_LABEL, ScopeGuard, load_scope, parse_endpoint, scope_summary
+from spektri.core.scope import (
+    ScopeGuard,
+    host_port,
+    load_scope,
+    parse_endpoint,
+    proof_names,
+    proof_record,
+    scope_summary,
+)
 from spektri.core.store import Store
 from spektri.core.textio import file_present, read_csv
 from spektri.policy.loader import import_bundle, load_file
@@ -466,6 +484,41 @@ def report(
 
 @app.command()
 @cli_errors
+def export(
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Zip to write (default: spektri-results-….zip)."),
+    ] = None,
+    redact: Annotated[
+        RedactionMode,
+        typer.Option(
+            "--redact",
+            help="share (default): hide host names, IPs and people's names; "
+            "standard: keep host names and IPs.",
+        ),
+    ] = RedactionMode.SHARE,
+    run: RunOpt = None,
+    profile: ProfileOpt = None,
+    policy_local: LocalOpt = None,
+) -> None:
+    """Zip a run's reports to send to someone (host names hidden by default)."""
+    with open_store() as store:
+        scan_run = _run_or_fail(store, run)
+        result = export_run(
+            store,
+            scan_run,
+            output or default_export_path(scan_run),
+            redact,
+            profile,
+            policy_local,
+        )
+    console.print(f"wrote {result.path}")
+    if redact is RedactionMode.SHARE:
+        console.print("Host names, IP addresses and people's names are replaced by pseudonyms.")
+
+
+@app.command()
+@cli_errors
 def plan(run: RunOpt = None, profile: ProfileOpt = None) -> None:
     """Show the migration plan: actions grouped into waves."""
     with open_store() as store:
@@ -650,6 +703,183 @@ def init(
             as_of=None,
         )
         raise typer.Exit(code)
+
+
+# --------------------------------------------------------------------------- guided
+@app.command()
+def start(
+    directory: Annotated[
+        Path, typer.Option("--dir", help="Folder with scope.yaml (default: this folder).")
+    ] = Path(),
+) -> None:
+    """Guided mode (what double-clicking Spektri does): set up, scan, open the report."""
+    try:
+        _start(directory)
+    finally:
+        guided.wait_before_closing()  # only when double-clicked, or SPEKTRI_PAUSE=1
+
+
+@cli_errors
+def _start(directory: Path) -> None:
+    console.print(f"[bold]Spektri {__version__}[/]: post-quantum readiness check", markup=True)
+    console.print(f"Folder: {directory.resolve()}  (all commands: spektri --help)")
+    pack = load_pack(directory)
+    if pack:
+        console.print(f"Assessment for {pack.client}, prepared by {pack.consultant}.")
+    profiles = pack.profiles if pack and pack.profiles else None
+    scope_path = directory / "scope.yaml"
+    if not file_present(scope_path):
+        if pack:
+            raise SpektriError(f"this pack has no scope.yaml; ask {pack.consultant} for a new one")
+        console.print(
+            "\nThere is no scope file in this folder yet. It lists what Spektri may check "
+            "and who approved that."
+        )
+        if not typer.confirm("Set one up now?", default=True):
+            raise typer.Exit(EXIT_OK)
+        answers = wizard.collect_answers(
+            profiles=None,
+            targets=None,
+            targets_csv=None,
+            ports=None,
+            approver=None,
+            ticket=None,
+            validity_days=30,
+            shelf_life=None,
+            ot_exclude=None,
+            scan=False,
+            interactive=True,
+        )
+        for path in wizard.write_files(answers, directory):
+            console.print(f"wrote {path}")
+        wizard.print_next_steps(answers, directory, show_command=False)
+        profiles = answers.profiles
+
+    scope = load_scope(scope_path)
+    if pack and scope.sha256() != pack.scope_sha256:
+        err.print(
+            f"[yellow]warning:[/] scope.yaml was changed after {escape(pack.consultant)} "
+            "prepared this pack.",
+            markup=True,
+        )
+    try:
+        guard = ScopeGuard(scope)
+    except ScopeFileError as exc:
+        fix = (
+            f"ask {pack.consultant} for a renewed pack"
+            if pack
+            else f"delete {scope_path} and start again to set up a new scope"
+        )
+        raise ScopeFileError(f"{exc}\nTo continue, {fix}.") from exc
+    specs = guard.planned_targets()
+    if not specs:
+        raise SpektriError(f"{scope_path} lists no targets")
+    console.print(
+        f"\nScope '{scope.name}': approved by {scope.approver} (ticket {scope.ticket}), "
+        f"valid until {scope.valid_until}."
+    )
+    for spec in specs[:10]:
+        proto = f"{spec.protocol}://" if spec.protocol else ""
+        console.print(f"  {proto}{host_port(spec.host, spec.port)}")
+    if len(specs) > 10:
+        console.print(f"  ... and {len(specs) - 10} more")
+    if not typer.confirm(f"\nCheck {plural(len(specs), 'service')} now?", default=True):
+        raise typer.Exit(EXIT_OK)
+
+    html = directory / "reports" / f"spektri-report-{datetime.now():%Y-%m-%d-%H%M%S}.html"
+    assets = directory / "assets.yaml"
+    local = directory / "policy.local.yaml"
+    code = _do_scan(
+        scope_path,
+        [],
+        profiles=profiles,
+        assets=assets if file_present(assets) else None,
+        local=local if file_present(local) else None,
+        deep=False,
+        limits=RateLimits(),
+        accept_load=False,
+        confirm_large=False,
+        fail_on=FailOn.NONE,
+        report=html,
+        json_path=None,
+        as_of=None,
+    )
+    if file_present(html) and guided.open_in_browser(html):
+        console.print("\nThe report is open in your web browser.")
+    with open_store() as store:
+        run = store.get_run(None)
+        if run is not None and pack:
+            result = export_run(store, run, default_export_path(run, directory), pack.redaction)
+            console.print(f"\n[bold]Send this file to {escape(pack.consultant)}:[/]", markup=True)
+            console.print(f"  {result.path.resolve()}")
+        elif run is not None:
+            console.print(
+                "\nTo send the results to someone with host names hidden, run: spektri export"
+            )
+    raise typer.Exit(code)
+
+
+@app.command()
+@cli_errors
+def pack(
+    client: Annotated[str, typer.Option("--client", help="The client organisation's name.")],
+    consultant: Annotated[
+        str,
+        typer.Option(
+            "--consultant",
+            help="Who prepared the pack and receives the results, e.g. 'Name <email>'.",
+        ),
+    ],
+    directory: Annotated[
+        Path,
+        typer.Option("--dir", help="Folder with scope.yaml and assets.yaml (default: here)."),
+    ] = Path(),
+    program: Annotated[
+        Path | None,
+        typer.Option("--program", help="Spektri release zip or folder to include."),
+    ] = None,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Zip to write (default: <client>-spektri.zip)."),
+    ] = None,
+    redact: Annotated[
+        RedactionMode,
+        typer.Option(
+            "--redact",
+            help="What the client sends back. share (default): host names and IPs hidden; "
+            "standard: included.",
+        ),
+    ] = RedactionMode.SHARE,
+    profile: ProfileOpt = None,
+) -> None:
+    """Build an assessment pack: the client double-clicks it and sends the results back."""
+    profiles = profile or settings().policy.profiles
+    load_policy(profiles)  # unknown profiles fail here, not on the client's computer
+    result = build_pack(
+        directory,
+        client=client,
+        consultant=consultant,
+        output=output,
+        program=program,
+        profiles=profiles,
+        redaction=redact,
+    )
+    console.print(f"wrote {result.path} ({plural(result.endpoints, 'service')} in scope)")
+    if result.program:
+        console.print(f"includes the program: spektri/{result.program}")
+    for warning in result.warnings:
+        err.print(f"[yellow]warning:[/] {escape(warning)}", markup=True, soft_wrap=True)
+    if result.proof_names:
+        console.print(
+            "If any of these hosts are on the internet, the client publishes the DNS records "
+            "listed in the pack's README.txt before running it:"
+        )
+        for name in result.proof_names:
+            console.print(f"  {name}")
+    console.print(
+        "Share the zip through a file-sharing link: e-mail filters often block zips that "
+        "contain programs."
+    )
 
 
 # --------------------------------------------------------------------------- policy
@@ -894,9 +1124,8 @@ def scope_hash(scope: ScopeOpt = DEFAULT_SCOPE) -> None:
     loaded = load_scope(scope)
     digest = loaded.sha256()
     console.print(digest)
-    domains = sorted({h.lstrip("*.").split(":")[0] for h in loaded.targets.hosts if "." in h})
-    for domain in domains:
-        err.print(f'{PROOF_LABEL}.{domain}. IN TXT "spektri-scope={digest}"')
+    for name in proof_names(loaded):
+        err.print(proof_record(name, digest))
 
 
 @scope_app.command("show")
@@ -925,6 +1154,10 @@ def where() -> None:
 
 
 def main() -> None:
+    # No arguments in an interactive window (a double-click, or plain "spektri" typed in a
+    # terminal): guided mode. Without a terminal, for scripts, the help and exit code 2.
+    if len(sys.argv) == 1 and guided.is_interactive():
+        sys.argv.append("start")
     # Commands map errors to exit codes themselves (cli_errors); this is the last resort,
     # so that nothing can crash with exit 1, which means "findings" to a CI gate.
     try:
