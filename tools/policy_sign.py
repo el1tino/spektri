@@ -1,5 +1,6 @@
 """Maintainer tool: policy schema, signing keys and bundle signatures.
 
+    python tools/policy_sign.py check                 # can this Python make the keys?
     python tools/policy_sign.py schema                # regenerate policy/schema.json
     python tools/policy_sign.py keygen KEYDIR         # release keys: pin them, sign all bundles
     python tools/policy_sign.py sign KEYDIR [BUNDLE]  # sign one bundle, or all built-in ones
@@ -25,7 +26,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from spektri.policy.loader import load_file, parse_bundle  # noqa: E402
 from spektri.policy.model import PolicyBundle  # noqa: E402
 from spektri.policy.sign import SigningKeys, sign_bundle  # noqa: E402
-from spektri.policy.verify import Keyring  # noqa: E402
+from spektri.policy.verify import Keyring, mldsa_available  # noqa: E402
 
 POLICY_DIR = ROOT / "src" / "spektri" / "policy"
 KEYRING = POLICY_DIR / "keys" / "keyring.json"
@@ -59,6 +60,19 @@ def passphrase(*, confirm: bool) -> bytes | None:
 
 def builtin_bundles() -> list[Path]:
     return sorted((POLICY_DIR / "bundles").glob("spektri-policy-*.yaml"))
+
+
+def require_mldsa() -> None:
+    """Fail before asking for a passphrase if this Python cannot make ML-DSA keys."""
+    if not mldsa_available():
+        raise ToolError(
+            "the installed cryptography package has no ML-DSA support; run "
+            "'python -m pip install --upgrade cryptography' (46 or newer) and try again"
+        )
+    try:
+        SigningKeys.generate()
+    except Exception as exc:  # an OpenSSL build without ML-DSA
+        raise ToolError(f"cannot create ML-DSA-65 keys with this Python: {exc}") from exc
 
 
 def load_keys(keydir: Path) -> SigningKeys:
@@ -100,12 +114,16 @@ def main(argv: list[str]) -> int:
         return 2
     command, args = argv[0], argv[1:]
     try:
-        if command == "schema" and not args:
+        if command == "check" and not args:
+            require_mldsa()
+            print("ML-DSA OK: this Python can create and use the release keys")
+        elif command == "schema" and not args:
             write_schema()
         elif command == "keygen" and len(args) == 1:
             keydir = Path(args[0])
             if any((keydir / name).exists() for name in KEY_FILES):
                 raise ToolError(f"{keydir} already holds keys; use an empty directory")
+            require_mldsa()
             keys = SigningKeys.generate()
             keys.save(keydir, passphrase(confirm=True))
             print("wrote the private keys to", keydir)

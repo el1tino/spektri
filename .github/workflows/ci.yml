@@ -73,8 +73,8 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m pip install -e ".[dev]"
-      - run: ruff check src tests tools lab
-      - run: ruff format --check src tests tools lab
+      - run: ruff check src tests tools lab packaging
+      - run: ruff format --check src tests tools lab packaging
       - run: mypy
 
   test:

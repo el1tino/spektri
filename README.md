@@ -66,7 +66,13 @@ Only scan systems you own or are authorised to test.
 
 ## Install
 
-Spektri needs Python 3.12 or newer. Python 3.13 is recommended: on 3.12 the standard
+**Download (no Python needed).** Each release has a ready-to-run program for Windows,
+macOS (Apple silicon) and Linux. Unzip it and double-click `spektri.exe` on Windows,
+or run `./spektri` in a terminal. Check the download against its `.sha256` file.
+Until the builds are code-signed, Windows shows "Windows protected your PC" the first
+time: click *More info*, then *Run anyway*.
+
+**With Python.** Spektri needs Python 3.12 or newer. Python 3.13 is recommended: on 3.12 the standard
 library exposes only the leaf certificate, so intermediate CA checks (such as the P-256
 CA rule) need 3.13.
 
@@ -85,6 +91,12 @@ The scanner detects hybrid ML-KEM groups from the raw handshake, so it works wit
 OpenSSL version on the scanning machine.
 
 ## Quick start
+
+Double-click Spektri, or run `spektri` with no arguments. Guided mode sets up a scope
+file if the folder has none, shows what it will check, asks before it starts, scans,
+and opens the report in your browser. `spektri start` does the same from a script.
+
+Step by step instead:
 
 ```bash
 spektri init
@@ -134,14 +146,41 @@ exclude:
 `spektri scope show` lists exactly which targets a scope file would scan, and
 `spektri scope hash` prints the TXT record value for DNS proof.
 
+## Assessment packs for clients
+
+A consultant can prepare everything so that the client only double-clicks:
+
+```bash
+spektri init --dir acme
+```
+
+```bash
+spektri pack --dir acme --client "Acme Oy" --consultant "Your Name <you@example.com>" --program spektri-0.1.0-windows-x64.zip
+```
+
+The pack is one zip with the approved scope, the program, `Run Spektri.cmd` (Windows)
+and `Run Spektri.command` (macOS), a README for the client and a
+`NOTE-FOR-SECURITY-TEAM.txt` that lists the targets, dates, connection rates and the
+program's SHA-256 hash. The client unzips it and double-clicks the launcher. Spektri
+scans, opens the report and writes `spektri-results-….zip` for the client to send back.
+By default that zip replaces host names, IP addresses and people's names with
+pseudonyms (`--redact standard` keeps host names). Everything Spektri stores stays in
+the pack folder, so deleting the folder removes it all.
+
+Share packs through a file-sharing link: e-mail filters often block zips that contain
+programs. `spektri export` makes the same results zip from any stored run.
+
 ## Commands
 
 | Command | What it does |
 |---|---|
+| `spektri start` | Guided mode, also what double-clicking or plain `spektri` runs |
 | `spektri init` | Set up scope and asset files in a few questions |
 | `spektri scan network` | Probe the TLS, STARTTLS and SSH endpoints in scope |
 | `spektri check TARGET` | Probe one in-scope endpoint, for example after a fix |
 | `spektri report` | Render a stored run as HTML or JSON (`--audience exec\|tech`, `--redact share`) |
+| `spektri export` | Zip a run's reports to send out (host names hidden by default) |
+| `spektri pack` | Build an assessment pack for a client |
 | `spektri plan` | Show the migration plan, grouped into waves |
 | `spektri accept FINDING` | Record a time-limited risk acceptance (at most a year, with owner and reason) |
 | `spektri assets show\|import` | Show asset scores, or convert a CMDB CSV into `assets.yaml` |
@@ -269,7 +308,7 @@ python3.13 -m venv .venv
 ```
 
 ```bash
-.venv/bin/ruff check src tests tools lab
+.venv/bin/ruff check src tests tools lab packaging
 ```
 
 ```bash
@@ -289,6 +328,10 @@ log and egress. `pytest -m "not slow"` skips the 50-endpoint benchmark.
 Some tests need the machine running the tests to have OpenSSL 3.5 or newer (to start
 an ML-KEM test server) or Python 3.13 (to read the full chain). They skip elsewhere;
 CI runs them in a Debian 13 container.
+
+`python packaging/build.py` builds the standalone program for the machine it runs on
+and tests it end to end (after `pip install . -r packaging/requirements.txt`). The
+`release` workflow runs it on Windows, macOS and Linux.
 
 `tests/fuzz/fuzz_parsers.py` is an [Atheris](https://github.com/google/atheris)
 harness for longer fuzzing runs outside pytest.
@@ -321,7 +364,8 @@ These are deliberate choices or current limits in this build:
 - **Egress** is checked in-process (every socket opened during a scan is recorded and
   compared with the approved list) rather than in a separate network namespace. The
   lab README shows the packet-capture check.
-- **The lab** has not yet been run end to end, and its images are not pinned by digest.
+- **Standalone builds** are not code-signed yet, so Windows SmartScreen and macOS
+  Gatekeeper warn on first start. macOS builds are for Apple silicon only.
 - **CBOM and SARIF** output are not in this build (v0.3).
 
 ## Licence
