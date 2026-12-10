@@ -45,7 +45,7 @@ from spektri.core.scope import PROOF_LABEL, ScopeGuard, load_scope, parse_endpoi
 from spektri.core.store import Store
 from spektri.core.textio import file_present, read_csv
 from spektri.policy.loader import import_bundle, load_file
-from spektri.report.context import ReportInputs, build_context
+from spektri.report.context import ReportInputs, build_context, plural
 from spektri.report.render import render_html, render_json, write_report
 from spektri.runner import ScanOptions, ScanOutcome, run_network_scan
 
@@ -302,7 +302,7 @@ def _do_scan(
         as_of=as_of,
     )
     console.print(
-        f"Scanning {len(specs)} target(s) under scope '{scope.name}' "
+        f"Scanning {plural(len(specs), 'target')} under scope '{scope.name}' "
         f"(sha256 {guard.scope_sha256[:16]}…), policy {loaded.version}"
     )
     with open_store() as store:
@@ -477,7 +477,7 @@ def plan(run: RunOpt = None, profile: ProfileOpt = None) -> None:
     for wave in ctx["waves"]:
         console.print(
             f"\n[bold]Wave {wave['wave']}: {escape(wave['title'])}[/] ({escape(wave['when'])}, "
-            f"{wave['findings']} open findings)",
+            f"{plural(wave['findings'], 'open finding')})",
             markup=True,
         )
         if not wave["actions"]:
@@ -908,7 +908,7 @@ def scope_show(scope: ScopeOpt = DEFAULT_SCOPE) -> None:
     for key, value in scope_summary(loaded).items():
         console.print(f"{key:<12} {value}")
     specs = guard.planned_targets()
-    console.print(f"\n{len(specs)} planned endpoint(s):")
+    console.print(f"\n{plural(len(specs), 'planned endpoint')}:")
     for spec in specs[:50]:
         console.print(f"  {spec.protocol or 'auto'}://{spec.host}:{spec.port}")
     if len(specs) > 50:

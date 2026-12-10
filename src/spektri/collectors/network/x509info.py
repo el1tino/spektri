@@ -204,6 +204,16 @@ def _describe(cert: x509.Certificate, position: int, source: str, host: str | No
 
 
 # --- trust store lookup --------------------------------------------------------------------
+# The trust store only adds the root a server did not send. It is optional: a bundle that
+# cannot be read (SSL_CERT_FILE pointing at another user's file, a locked-down system
+# bundle) is skipped, never allowed to fail the endpoint.
+def _is_file(item: str) -> bool:
+    try:
+        return Path(item).is_file()
+    except OSError:  # Path.is_file() raises PermissionError instead of returning False
+        return False
+
+
 def _bundle_paths() -> list[Path]:
     paths = ssl.get_default_verify_paths()
     candidates = [
@@ -222,7 +232,7 @@ def _bundle_paths() -> list[Path]:
         pass
     seen: list[Path] = []
     for item in candidates:
-        if item and Path(item).is_file() and Path(item) not in seen:
+        if item and _is_file(item) and Path(item) not in seen:
             seen.append(Path(item))
     return seen
 
@@ -306,6 +316,8 @@ def describe_chain(
             root = find_issuer_in_trust_store(certs[-1])
         except ValueError as exc:
             raise ParseError(f"cannot parse certificate #{len(certs) - 1}: {exc}") from exc
+        except OSError:
+            root = None  # the trust store is optional; the server's own chain is what counts
         if root is not None:
             infos.append(describe(root, len(certs), "trust-store", host))
     return infos

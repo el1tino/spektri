@@ -19,6 +19,11 @@ REPORT_SCHEMA = "spektri-report/1"
 PRIORITIES = ("P1", "P2", "P3", "P4")
 
 
+def plural(count: int, noun: str) -> str:
+    """``plural(1, "open finding")`` is "1 open finding"; 2 gives "2 open findings"."""
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
 @dataclass
 class ReportInputs:
     run: ScanRun

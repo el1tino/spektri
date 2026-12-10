@@ -150,3 +150,12 @@ def test_minisign_public_key_text_round_trip() -> None:
     assert again.key_id_hex == pub.key_id_hex
     with pytest.raises(Exception):  # noqa: B017 - any parse failure is fine here
         minisign.MinisignPublicKey.from_text("not a key")
+
+
+def test_config_file_saved_by_notepad_with_a_bom_loads(tmp_path: Path) -> None:
+    from spektri.core.config import load_settings
+
+    path = tmp_path / "config.yaml"
+    path.write_bytes(b"\xef\xbb\xbfkeep_runs: 5\r\n")
+    assert load_settings(path).keep_runs == 5
+    assert load_settings(tmp_path / "missing.yaml").keep_runs == 20

@@ -31,7 +31,7 @@ from spektri.core.scope import (
     normalise_host,
     parse_endpoint,
 )
-from spektri.core.textio import read_csv
+from spektri.core.textio import file_present, read_csv
 
 SHELF_LIFE_HELP = {
     2: "operational data, short-lived secrets",
@@ -252,7 +252,7 @@ def write_files(answers: Answers, directory: Path, *, force: bool = False) -> li
     scope_path = directory / "scope.yaml"
     assets_path = directory / "assets.yaml"
     for path in (scope_path, assets_path):
-        if path.exists() and not force:
+        if file_present(path) and not force:
             raise SpektriError(f"{path} already exists; use --force to overwrite")
     if not 1 <= answers.validity_days <= 365:
         raise SpektriError("--validity-days must be between 1 and 365")

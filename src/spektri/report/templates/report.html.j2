@@ -154,7 +154,7 @@
 <section>
   <h2>Migration waves</h2>
   {% for w in r.waves %}
-  <h3>Wave {{ w.wave }}: {{ w.title }} <span class="meta">({{ w.when }}, {{ w.findings }} open findings)</span></h3>
+  <h3>Wave {{ w.wave }}: {{ w.title }} <span class="meta">({{ w.when }}, {{ w.findings | plural("open finding") }})</span></h3>
   <p class="muted">{{ w.description }}</p>
   {% if w.actions %}
   <ul>{% for a in w.actions %}<li><span class="badge {{ a.top_priority }}">{{ a.top_priority }}</span> {{ a.action }} ({{ a.count }})</li>{% endfor %}</ul>
@@ -200,7 +200,7 @@
 
 <section>
   <h2>Coverage</h2>
-  <p>{{ s.endpoints_ok }} endpoint(s) scanned, {{ s.endpoints_failed }} not reachable, {{ r.scope.refused }} refused by the Scope Guard.
+  <p>{{ s.endpoints_ok | plural("endpoint") }} scanned, {{ s.endpoints_failed }} not reachable, {{ r.scope.refused }} refused by the Scope Guard.
   Anything not listed here was not looked at: an absence of findings is not evidence of absence.</p>
   {% set gaps = r.coverage | rejectattr("status", "equalto", "ok") | list %}
   {% if gaps %}

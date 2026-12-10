@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from spektri.core.errors import SpektriError
 from spektri.core.paths import config_file
+from spektri.core.textio import file_present, read_text
 
 
 class PluginSettings(BaseModel):
@@ -37,11 +38,13 @@ class Settings(BaseModel):
 
 def load_settings(path: Path | None = None) -> Settings:
     path = path or config_file()
-    if not path.exists():
+    if not file_present(path):
         return Settings()
     try:
-        data: Any = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data: Any = yaml.safe_load(read_text(path)) or {}
         settings = Settings.model_validate(data)
+    except OSError as exc:
+        raise SpektriError(f"cannot read config file {path}: {exc.strerror or exc}") from exc
     except (yaml.YAMLError, ValidationError) as exc:
         raise SpektriError(f"config file {path} is invalid:\n{exc}") from exc
     if settings.telemetry:

@@ -1290,7 +1290,7 @@ waves:
   - wave: 0
     title: "Quick wins"
     when: "Now – Q1 2027"
-    description: "Replace chains with P-256 CAs, remove broken algorithms, move to TLS 1.3 and turn on hybrids where only a config or package change is needed (OpenSSL 3.5+, OpenSSH 10+, Go 1.24+)."
+    description: "Move off certificate chains that use P-256 CA keys, remove broken algorithms, move to TLS 1.3 and turn on hybrids where only a config or package change is needed (OpenSSL 3.5+, OpenSSH 10+, Go 1.24+)."
     match: {rules: [SPK-PKI-001, SPK-PKI-003, SPK-PKI-004, SPK-PKI-005, SPK-TLS-VER-001, SPK-TLS-CIPHER-001, SPK-TLS-CIPHER-002, SPK-SSH-ALG-001, SPK-TLS-KEX-003, SPK-TLS-KEX-004]}
   - wave: 0
     title: "Quick wins"

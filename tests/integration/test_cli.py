@@ -327,3 +327,53 @@ def test_unwritable_report_path_is_a_clear_error(tmp_path: Path) -> None:
     assert code == 2, out
     assert "cannot write the report to" in out and "internal error" not in out
     assert "spektri report --run" in out
+
+
+@pytest.mark.network
+def test_unreadable_trust_store_does_not_fail_the_scan(
+    tmp_path: Path, pki_p256: PKI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Found in a usability walkthrough: SSL_CERT_FILE named a file the user could not
+    read, Path.is_file() raised PermissionError, and every TLS endpoint was lost as an
+    internal error. The trust store only adds an unsent root; it is optional."""
+    import ssl
+
+    from spektri.collectors.network import x509info
+
+    locked = "/locked/ca-bundle.crt"
+    real_is_file = Path.is_file
+
+    def is_file(self: Path, **kwargs: bool) -> bool:
+        if str(self) == locked:
+            raise PermissionError(13, "Permission denied", locked)
+        return real_is_file(self, **kwargs)
+
+    monkeypatch.setenv("SSL_CERT_FILE", locked)
+    monkeypatch.setattr(Path, "is_file", is_file)
+    # Serve the leaf alone, so Spektri looks in the trust store for its issuer.
+    leaf = tmp_path / "leaf.pem"
+    end = "-----END CERTIFICATE-----"
+    leaf.write_text(pki_p256.chain_pem.read_text().split(end)[0] + end + "\n")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(leaf, pki_p256.key_pem)
+    tls = TLSServer(host="127.0.0.2", context=context)
+    x509info.trust_store.cache_clear()
+    try:
+        with running(tls):
+            scope = _init(tmp_path / "scope", "--target", "127.0.0.2", "--port", str(tls.port))
+            data = tmp_path / "r.json"
+            code, out = cli("scan", "network", "--scope", str(scope), "--json", str(data))
+    finally:
+        x509info.trust_store.cache_clear()
+    assert code == 0, out
+    report = json.loads(data.read_text())
+    assert [c["status"] for c in report["coverage"]] == ["ok"]
+    assert report["certificates"]
+
+
+def test_plan_says_1_open_finding_not_findings() -> None:
+    from spektri.report.context import plural
+
+    assert plural(1, "open finding") == "1 open finding"
+    assert plural(0, "open finding") == "0 open findings"
+    assert plural(2, "endpoint") == "2 endpoints"

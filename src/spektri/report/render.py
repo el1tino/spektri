@@ -17,7 +17,7 @@ from typing import Any
 from jinja2 import Environment, StrictUndefined, select_autoescape
 
 from spektri.core.errors import SpektriError
-from spektri.report.context import PRIORITIES
+from spektri.report.context import PRIORITIES, plural
 
 _TEMPLATES = files("spektri.report") / "templates"
 
@@ -57,6 +57,7 @@ def _environment() -> Environment:
     )
     env.filters["status_class"] = lambda s: STATUS_CLASS.get(str(s), "muted")
     env.filters["pct"] = lambda v: f"{float(v):.0f}%"
+    env.filters["plural"] = plural
     return env
 
 
