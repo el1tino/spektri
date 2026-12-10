@@ -261,3 +261,23 @@ def test_scope_file_in_windows_encoding_loads(tmp_path: Path) -> None:
     assert load_scope(path).approver == "Järvinen"
     path.write_bytes(b"\xef\xbb\xbf" + text.encode("utf-8"))  # UTF-8 with a BOM
     assert load_scope(path).approver == "Järvinen"
+
+
+def test_proof_names_skip_ip_literals_and_include_endpoints() -> None:
+    from spektri.core.scope import ScopeFile, Targets, proof_names, proof_record
+
+    scope = ScopeFile(
+        name="n",
+        approver="a",
+        ticket="t",
+        valid_from=AS_OF,
+        valid_until=AS_OF,
+        targets=Targets(
+            hosts=["10.0.0.5", "*.example.com", "www.example.org", "intranet"],
+            endpoints=["smtp://mail.example.net:25", "[2001:db8::1]:443"],
+        ),
+    )
+    assert proof_names(scope) == ["example.com", "mail.example.net", "www.example.org"]
+    assert (
+        proof_record("example.com", "ab") == '_spektri-scope.example.com. IN TXT "spektri-scope=ab"'
+    )

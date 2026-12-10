@@ -540,6 +540,22 @@ def _host_matches(host: str, pattern: str) -> bool:
     return fnmatch.fnmatchcase(host, pattern) if "*" in pattern else host == pattern
 
 
+def proof_names(scope: ScopeFile) -> list[str]:
+    """The names to publish the DNS proof under: every named host and endpoint in the
+    scope. IP literals and single-label names are left out; they cannot carry a record."""
+    names: set[str] = set()
+    for host in scope.targets.hosts:
+        names.add(host.removeprefix("*."))
+    for endpoint in scope.targets.endpoints:
+        spec = endpoint if isinstance(endpoint, EndpointSpec) else parse_endpoint(endpoint)
+        names.add(spec.host)
+    return sorted(n for n in names if "." in n and ip_literal(n) is None)
+
+
+def proof_record(name: str, scope_hash: str) -> str:
+    return f'{PROOF_LABEL}.{name}. IN TXT "spektri-scope={scope_hash}"'
+
+
 def _proof_domains(host: str) -> list[str]:
     labels = host.split(".")
     return [".".join(labels[i:]) for i in range(len(labels) - 1)] or [host]

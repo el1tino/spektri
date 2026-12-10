@@ -23,13 +23,14 @@ from spektri.core.config import load_settings, save_settings
 from spektri.core.errors import SpektriError
 from spektri.core.models import AssetType, Criticality
 from spektri.core.scope import (
-    PROOF_LABEL,
     Exclusions,
     default_scope,
     dump_scope,
     host_port,
     normalise_host,
     parse_endpoint,
+    proof_names,
+    proof_record,
 )
 from spektri.core.textio import file_present, read_csv
 
@@ -290,17 +291,22 @@ def _is_ip(value: str) -> bool:
     return True
 
 
-def print_next_steps(answers: Answers, directory: Path) -> None:
+def print_next_steps(answers: Answers, directory: Path, *, show_command: bool = True) -> None:
     from spektri.core.scope import load_scope  # noqa: PLC0415
 
-    digest = load_scope(directory / "scope.yaml").sha256()
+    scope = load_scope(directory / "scope.yaml")
+    digest = scope.sha256()
     console.print(f"\nScope hash: {digest}")
-    public = sorted({h.lstrip("*.") for h in answers.hosts if "." in h and not _is_ip(h)})
-    if public:
-        console.print("Internet-facing hosts need proof that you control the domain. Publish:")
-        for domain in public:
-            console.print(f'  {PROOF_LABEL}.{domain}. IN TXT "spektri-scope={digest}"')
+    names = proof_names(scope)
+    if names:
+        console.print(
+            "Internet-facing hosts need proof that you control the domain. Publish these "
+            "DNS records (one record on a parent domain also covers the hosts under it):"
+        )
+        for name in names:
+            console.print(f"  {proof_record(name, digest)}")
         console.print("Internal addresses (RFC 1918, loopback, link-local) need no DNS proof.")
-    console.print(
-        f"\nNext: spektri scan network --scope {directory / 'scope.yaml'} --report report.html"
-    )
+    if show_command:
+        console.print(
+            f"\nNext: spektri scan network --scope {directory / 'scope.yaml'} --report report.html"
+        )
