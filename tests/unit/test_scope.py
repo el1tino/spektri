@@ -88,9 +88,15 @@ def test_public_ip_literal_is_refused_even_inside_a_cidr() -> None:
 
 def test_internet_host_needs_dns_proof() -> None:
     g = guard(hosts=["www.example.eu"])
-    with pytest.raises(ScopeViolation, match="DNS proof"):
+    with pytest.raises(ScopeViolation, match="DNS proof") as refused:
         g.authorize("www.example.eu", 443)
     digest = g.scope_sha256
+    # The refusal names the actual records to publish, not a "<domain>" placeholder.
+    message = str(refused.value)
+    assert "<domain>" not in message
+    assert "_spektri-scope.www.example.eu" in message
+    assert "_spektri-scope.example.eu" in message
+    assert f'"spektri-scope={digest}"' in message
     proved = guard(
         hosts=["www.example.eu"], txt={"_spektri-scope.example.eu": [f"spektri-scope={digest}"]}
     )

@@ -433,7 +433,7 @@ class ScopeGuard:
                 raise self._refuse(
                     target,
                     "public IP literals need a DNS-verified hostname; list the hostname "
-                    f"in scope and publish {PROOF_LABEL}.<domain>",
+                    "in scope and publish the TXT record that `spektri scope hash` prints",
                 )
             ip = literal
         else:
@@ -460,16 +460,22 @@ class ScopeGuard:
             ip = candidates[0]
             exposure = classify_address(ip)
             if exposure == "internet" and not self.has_dns_proof(host):
-                raise self._refuse(
-                    target,
-                    f"internet target lacks DNS proof: publish a TXT record at "
-                    f"{PROOF_LABEL}.<domain> containing {self.scope_sha256}",
-                )
+                raise self._refuse(target, self._missing_proof_reason(host))
         endpoint = AuthorizedEndpoint(
             host=host, ip=str(ip), port=port, protocol=proto, exposure_hint=exposure
         )
         self._approved.add((endpoint.ip, port))
         return endpoint
+
+    def _missing_proof_reason(self, host: str) -> str:
+        # Name the real record names: the host itself or any parent domain the owner controls.
+        names = ", ".join(f"{PROOF_LABEL}.{domain}" for domain in _proof_domains(host))
+        return (
+            f'internet target lacks DNS proof: publish a TXT record "spektri-scope='
+            f'{self.scope_sha256}" at one of: {names} '
+            "(the record changes whenever the scope file changes; "
+            "`spektri scope hash` prints it)"
+        )
 
     def has_dns_proof(self, host: str) -> bool:
         for domain in _proof_domains(host):
