@@ -4,6 +4,28 @@ Only the owner releases Spektri, from the owner's own GitHub account, with signe
 and tags. The `release` workflow checks every `v*` tag, fails while anything below is
 missing, and then builds and tests the downloads for Windows, macOS and Linux.
 
+## Signing commits that were pushed unsigned
+
+Commits pushed from somewhere that cannot use your signing key arrive unsigned.
+`tools/resign.sh` signs them with your key and pushes them back; the files, messages and
+authors stay the same. Set it up once, in the repository:
+
+```powershell
+git config alias.resign "!sh tools/resign.sh"
+```
+
+Then, whenever there are unsigned commits, run:
+
+```powershell
+git resign
+```
+
+It pulls, finds the commits after the newest signed one, checks that each names you as
+author and committer, signs them (git asks for your key's passphrase once per commit)
+and pushes. It stops without changing anything if a commit names someone else, if you
+have uncommitted changes, or if your branch has commits that are not on GitHub. If the
+passphrase is mistyped, nothing changes: run it again.
+
 ## 1. Replace the development policy keys (once, before the first release)
 
 Spektri trusts a policy bundle only if it carries two signatures, Ed25519 and ML-DSA-65,

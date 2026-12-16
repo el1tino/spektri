@@ -2,3 +2,6 @@
 # their line endings, or a Windows checkout (core.autocrlf) breaks every signature.
 src/spektri/policy/bundles/** -text
 src/spektri/policy/keys/** -text
+
+# Shell scripts run under Git for Windows' sh too, which fails on CRLF line endings.
+*.sh text eol=lf
