@@ -183,6 +183,14 @@ def test_start_declined_does_nothing(tmp_path: Path) -> None:
     assert not (tmp_path / "scope.yaml").exists()
 
 
+def test_a_cancelled_prompt_is_an_error_not_findings(tmp_path: Path) -> None:
+    # Ctrl+C at a prompt, or input that ends, must not exit 1 ("findings" to a CI gate).
+    for args in (["start", "--dir", str(tmp_path)], ["init", "--dir", str(tmp_path)]):
+        code, out = cli(*args, input="")
+        assert code == 2 and "cancelled" in out, (args, out)
+    assert not (tmp_path / "scope.yaml").exists()
+
+
 def test_start_menu_prepares_a_client_pack(tmp_path: Path) -> None:
     answers = ["2", "Acme Oy", "Dana <dana@example.com>", "", "www.acme.example", "",
                "CISO", "ENG-1", "", "", ""]  # fmt: skip

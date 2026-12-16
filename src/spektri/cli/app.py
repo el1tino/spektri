@@ -77,8 +77,23 @@ from spektri.report.context import ReportInputs, build_context, plural
 from spektri.report.render import render_html, render_json, write_report
 from spektri.runner import ScanOptions, ScanOutcome, run_network_scan
 
+# `spektri --help` lists commands in the order people use them, not the source order.
+COMMAND_ORDER = (
+    "start", "init", "scan", "check", "report", "plan", "export", "accept",
+    "new-client", "pack", "scope", "policy", "assets", "audit", "purge", "where", "version",
+)  # fmt: skip
+
+
+class OrderedGroup(typer.core.TyperGroup):
+    def list_commands(self, ctx: Any) -> list[str]:  # Any: typer bundles its own click
+        names = super().list_commands(ctx)
+        rank = {name: i for i, name in enumerate(COMMAND_ORDER)}
+        return sorted(names, key=lambda name: rank.get(name, len(rank)))
+
+
 app = typer.Typer(
     name="spektri",
+    cls=OrderedGroup,
     help="See your cryptography's spectrum, without touching it. "
     "A local, read-only post-quantum readiness scanner.",
     no_args_is_help=True,
@@ -355,7 +370,7 @@ def _do_scan(
     return EXIT_THRESHOLD if _threshold_hit(outcome, fail_on) else EXIT_OK
 
 
-@scan_app.command("network")
+@scan_app.command("network", short_help="Probe the TLS, STARTTLS and SSH endpoints in scope.")
 @cli_errors
 def scan_network(
     scope: ScopeOpt = DEFAULT_SCOPE,
@@ -492,7 +507,7 @@ def report(
         typer.echo(text, nl=False)
 
 
-@app.command()
+@app.command(short_help="Zip a run's reports to send out (host names hidden).")
 @cli_errors
 def export(
     output: Annotated[
@@ -626,7 +641,7 @@ def purge(
             console.print(f"Deleted {removed} run(s); kept the newest {keep}.")
 
 
-@app.command()
+@app.command(short_help="Set up a scope and asset file in a few questions.")
 @cli_errors
 def init(
     directory: Annotated[
@@ -716,7 +731,7 @@ def init(
 
 
 # --------------------------------------------------------------------------- guided
-@app.command()
+@app.command(short_help="Guided mode: set up, scan and open the report.")
 def start(
     directory: Annotated[
         Path, typer.Option("--dir", help="Folder with scope.yaml (default: this folder).")
@@ -901,7 +916,7 @@ PackRedactOpt = Annotated[
 ]
 
 
-@app.command()
+@app.command(short_help="Build an assessment pack from a folder with a scope.")
 @cli_errors
 def pack(
     client: ClientOpt = None,
@@ -943,7 +958,7 @@ def pack(
     _print_pack(result)
 
 
-@app.command("new-client")
+@app.command("new-client", short_help="Prepare a client's scope and assessment pack.")
 @cli_errors
 def new_client(
     client: ClientOpt = None,
@@ -1079,7 +1094,7 @@ def policy_verify(
     print_policy_warnings(loaded)
 
 
-@policy_app.command("explain")
+@policy_app.command("explain", short_help="Explain a rule or algorithm, with its deadlines.")
 @cli_errors
 def policy_explain(
     item: Annotated[str, typer.Argument(help="A rule id (SPK-...) or an algorithm id.")],
@@ -1130,7 +1145,7 @@ def policy_explain(
     console.print(yaml.safe_dump(alg.model_dump(mode="json", exclude_none=True), sort_keys=False))
 
 
-@policy_app.command("import")
+@policy_app.command("import", short_help="Import a signed policy bundle from a file.")
 @cli_errors
 def policy_import(
     bundle: Annotated[
@@ -1190,7 +1205,7 @@ def assets_show(run: RunOpt = None) -> None:
     console.print(table)
 
 
-@assets_app.command("import")
+@assets_app.command("import", short_help="Convert a CSV asset list into assets.yaml.")
 @cli_errors
 def assets_import(
     csv_file: Annotated[
@@ -1264,7 +1279,7 @@ def audit_verify() -> None:
 
 
 # --------------------------------------------------------------------------- scope
-@scope_app.command("hash")
+@scope_app.command("hash", short_help="Print the scope hash and the DNS records to publish.")
 @cli_errors
 def scope_hash(scope: ScopeOpt = DEFAULT_SCOPE) -> None:
     """Print the scope hash, and the DNS TXT records that prove domain control."""
@@ -1287,7 +1302,7 @@ def scope_hash(scope: ScopeOpt = DEFAULT_SCOPE) -> None:
         err.print(indent + proof_record(name, digest), soft_wrap=True)
 
 
-@scope_app.command("sign")
+@scope_app.command("sign", short_help="Sign a scope so one DNS record outlasts renewals.")
 @cli_errors
 def scope_sign(scope: ScopeOpt = DEFAULT_SCOPE) -> None:
     """Sign a scope file with your Spektri key, so that one DNS record naming the key

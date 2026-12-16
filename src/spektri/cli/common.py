@@ -58,7 +58,12 @@ def cli_errors[**P, R](func: Callable[P, R]) -> Callable[P, R]:
         except KeyboardInterrupt:
             err.print("interrupted")
             raise typer.Exit(EXIT_ERROR) from None
-        except (typer.Exit, typer.Abort):
+        except typer.Abort:
+            # A prompt was cancelled (Ctrl+C) or its input ended. The framework would exit
+            # 1, which means "findings at or above --fail-on" to a CI gate.
+            err.print("\ncancelled")
+            raise typer.Exit(EXIT_ERROR) from None
+        except typer.Exit:
             raise  # typer.Exit carries the documented exit codes
         except Exception as exc:
             if type(exc).__module__.split(".")[0] in ("typer", "click"):
