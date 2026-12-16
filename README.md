@@ -1,21 +1,25 @@
 # Spektri
 
-*See your cryptography's spectrum, without touching it.*
+[![CI](https://github.com/el1tino/spektri/actions/workflows/ci.yml/badge.svg)](https://github.com/el1tino/spektri/actions/workflows/ci.yml)
+![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776ab)
+[![Licence: Apache 2.0](https://img.shields.io/badge/licence-Apache%202.0-blue)](LICENSE)
 
-Spektri is a local, read-only scanner for post-quantum cryptography (PQC) readiness.
-It reads what your TLS, STARTTLS and SSH endpoints negotiate, checks the certificate
-chains they present, and turns that into a prioritised migration plan with deadlines
-from the EU PQC roadmap, NIS2, DORA and national guidance.
+**See your cryptography's spectrum, without touching it.**
 
-Everything runs on your machine. Spektri sends no telemetry, needs no account and does
-not change anything on the systems it looks at.
+Spektri is a local, read-only scanner for post-quantum cryptography (PQC) readiness. It
+records what your TLS, STARTTLS and SSH endpoints negotiate, checks the certificate
+chains they present, and turns the results into a prioritised migration plan with
+deadlines from the EU PQC roadmap, NIS2, DORA and national guidance.
 
-> **Status: v0.1 + v0.2 core, alpha.** Network scanning, the signed policy bundle and
-> the risk engine work. CBOM and SARIF output and the code and configuration collectors
-> are planned for v0.3. See [Roadmap](#roadmap) and [Known deviations from the
-> specification](#known-deviations-from-the-specification).
+It runs entirely on your machine: no account, no telemetry, and no changes to the
+systems it scans.
 
-## What it finds
+> **Status: alpha (v0.1 and the v0.2 core).** Network scanning, the signed policy and
+> the risk engine are complete. CBOM and SARIF output and the code and configuration
+> collectors are planned for v0.3. See [Roadmap](#roadmap) and
+> [Limitations](#limitations).
+
+## What it checks
 
 | Area | Examples |
 |---|---|
@@ -29,89 +33,78 @@ Each finding has a score from 0 to 100, a priority (P1 to P4), a deadline, a
 remediation with a command to verify the fix, and references to the regulation behind
 it.
 
-## How it stays safe
+## Safety by design
 
-Spektri is built so that running it against your own estate is boring for everyone
-else on the network.
+Spektri is built to be safe and predictable on the networks it scans.
 
 - **Scope first.** Nothing is contacted unless a scope file approves it. The file names
   an approver, a ticket, a validity window, and the hosts, CIDRs, ports and endpoints
   that may be probed. Excluded addresses (for example OT and ICS networks) are never
   touched.
 - **Proof for internet targets.** A public host name is probed only if its domain
-  publishes a DNS TXT record at `_spektri-scope.<domain>`. The record holds either the
-  scope hash, which approves that exact file, or the public key that signed the scope,
-  which approves every scope that key signs until the record is deleted (see
-  [Renewing a scope](#renewing-a-scope)). Public IP literals are refused. Private and
-  loopback addresses need no DNS proof. Spektri asks the system's DNS servers; set
-  `SPEKTRI_DNS_SERVER` to use a specific one.
+  publishes a DNS TXT record approving the scan (see
+  [Scope files and DNS proof](#scope-files-and-dns-proof)). Public IP literals are
+  refused.
 - **Gentle by default.** At most 10 new connections per second, one connection at a
-  time per host, and a 5-second timeout. Raising these needs `--i-accept-load`. Scopes
+  time per host, and a 5-second timeout. Raising these needs `--i-accept-load`; scopes
   larger than a /16 need `--confirm-large-scope`.
 - **Handshake only.** Spektri reads the server's hello, key exchange, certificates and
-  SSH KEXINIT, then hangs up. It never completes authentication, never sends
-  application data, never attempts downgrades or exploits, and never reads or stores
-  private keys.
-- **An egress guard.** Every socket goes through one module that checks the
-  destination against the approved list. Tests check that no other module opens
-  sockets.
-- **A tamper-evident audit log.** Every scan, refusal, acceptance and purge is recorded
-  in a hash chain. `spektri audit verify` detects edits and deletions.
-- **Local data, kept private.** Results live in a SQLite database readable only by you
-  (mode 0600). The newest 20 runs are kept; `spektri purge` deletes the rest on demand.
-  Spektri refuses to run as root unless you pass `--allow-root`.
-- **Reports that are safe to open and share.** HTML reports are a single file with no
-  JavaScript and a strict Content Security Policy. `--redact share` replaces host
-  names, IP addresses, people and paths with keyed pseudonyms before a report leaves
-  your organisation.
+  SSH KEXINIT, then disconnects. It never authenticates, never sends application data,
+  never attempts downgrades or exploits, and never reads or stores private keys.
+- **Egress guard.** Every socket goes through one module that checks the destination
+  against the approved list, and tests check that no other module opens sockets.
+- **Tamper-evident audit log.** Every scan, refusal, acceptance and purge is recorded
+  in a hash chain; `spektri audit verify` detects edits and deletions.
+- **Private local data.** Results are stored in a SQLite database readable only by you
+  (mode 0600). The newest 20 runs are kept, and `spektri purge` deletes the rest on
+  demand. Spektri refuses to run as root unless you pass `--allow-root`.
+- **Reports safe to share.** HTML reports are a single file with no JavaScript and a
+  strict Content Security Policy. `--redact share` replaces host names, IP addresses,
+  people and paths with keyed pseudonyms before a report leaves your organisation.
 
-Only scan systems you own or are authorised to test.
+## Installation
 
-## Install
+### Standalone program
 
-**Download (no Python needed).** Each release has a ready-to-run program for Windows,
-macOS (Apple silicon) and Linux. Unzip it and double-click `spektri.exe` on Windows,
-or run `./spektri` in a terminal. Check the download against its `.sha256` file.
-Until the builds are code-signed, Windows shows "Windows protected your PC" the first
-time: click *More info*, then *Run anyway*.
+Release builds for Windows, macOS (Apple silicon) and Linux are published on the
+[Releases page](https://github.com/el1tino/spektri/releases) and need no Python. Unzip
+the archive, then double-click `spektri.exe` on Windows or run `./spektri` in a
+terminal. Verify the download against its `.sha256` file.
 
-**With Python.** Spektri needs Python 3.12 or newer. Python 3.13 is recommended: on 3.12 the standard
-library exposes only the leaf certificate, so intermediate CA checks (such as the P-256
-CA rule) need 3.13.
+The builds are not code-signed yet, so Windows shows "Windows protected your PC" on
+first start: choose *More info*, then *Run anyway*.
+
+### With Python
+
+Spektri needs Python 3.12 or newer. Python 3.13 is recommended: 3.12 exposes only the
+leaf certificate, and intermediate CA checks need the full chain.
 
 ```bash
 pipx install git+https://github.com/el1tino/spektri
 ```
 
-Or, from a checkout:
-
-```bash
-python3.13 -m venv .venv
-.venv/bin/pip install -e .
-```
-
-The scanner detects hybrid ML-KEM groups from the raw handshake, so it works with any
-OpenSSL version on the scanning machine.
+Hybrid ML-KEM groups are detected from the raw handshake, so the scanning machine's
+OpenSSL version does not matter.
 
 ## Quick start
 
-Double-click Spektri, or run `spektri` with no arguments. Guided mode sets up a scope
-file if the folder has none, shows what it will check, asks before it starts, scans,
-and opens the report in your browser. `spektri start` does the same from a script.
+Double-click Spektri, or run `spektri` with no arguments. Guided mode creates a scope
+file if the folder has none, shows what it will check, asks before it starts, then scans
+and opens the report in your browser. `spektri start` does the same from a terminal.
 
-Step by step instead:
+To work step by step, start with:
 
 ```bash
 spektri init
 ```
 
-`init` asks six questions: which regulatory profiles apply, which targets and ports to
-scan, who approved the scan and under which ticket, how long your data must stay
-confidential (2, 7, 10 or 25 years), which OT addresses to exclude, and whether to run
-a first scan. It writes `scope.yaml` and `assets.yaml`, signs the scope with your
-Spektri key, and prints the DNS TXT record to publish for any internet domains.
+`init` asks which regulatory profiles apply, which targets and ports to scan, who
+approved the scan and under which ticket, how long your data must stay confidential
+(2, 7, 10 or 25 years) and which OT addresses to exclude. It writes a signed
+`scope.yaml` and an `assets.yaml`, prints any DNS records that internet targets need,
+and offers to run a first scan.
 
-Then scan and read the report:
+Scan, then read the migration plan:
 
 ```bash
 spektri scan network --scope scope.yaml --report report.html
@@ -121,13 +114,15 @@ spektri scan network --scope scope.yaml --report report.html
 spektri plan
 ```
 
-After fixing something, check that endpoint again:
+After a fix, check that endpoint again:
 
 ```bash
 spektri check tls://www.example.internal:443
 ```
 
-A minimal scope file looks like this:
+## Scope files and DNS proof
+
+A scope file lists what Spektri may contact, who approved it and for how long:
 
 ```yaml
 version: 1
@@ -146,41 +141,47 @@ exclude:
   cidrs: [10.20.0.128/25]   # OT network: never probe
 ```
 
-`spektri scope show` lists exactly which targets a scope file would scan, and
-`spektri scope hash` prints the TXT records for DNS proof.
+`spektri scope show` lists every endpoint the file would scan.
 
-### Renewing a scope
+Internet-facing hosts also need a DNS TXT record at `_spektri-scope.<domain>`, on the
+host's own name or any parent domain. The record holds one of:
 
-A scope is valid for a limited time (30 days by default). To make it valid from today
-again, with the same targets:
+- **the scope hash**, `spektri-scope=<sha256>`, which approves that exact file; or
+- **the signing key**, `spektri-key=ed25519:<key>`, which approves every scope that key
+  signs for hosts in the domain, until the record is deleted.
 
-```bash
-spektri scope renew --scope scope.yaml
-```
+`spektri scope hash` prints the records to publish. Private, loopback and link-local
+addresses need no DNS proof. Spektri uses the system's DNS servers; set
+`SPEKTRI_DNS_SERVER` to use a specific one.
 
-`renew` keeps the previous length unless you pass `--days`, can record a new
-`--approver` or `--ticket`, and keeps the file's comments.
+### Signed scopes and renewal
 
-Every edit changes the scope hash, so a hash record in DNS would have to be replaced at
-each renewal. Signed scopes avoid that. `spektri init`, `spektri scope renew` and
-`spektri new-client` sign the scope with an Ed25519 key that Spektri creates on first
-use in its data directory (`spektri where` shows the path; keep a backup). The domain
-owner publishes one record that names the key:
+`spektri init`, `spektri scope renew` and `spektri new-client` sign scopes with an
+Ed25519 key that Spektri creates on first use in its data directory (`spektri where`
+shows the path; keep a backup). A key record looks like this:
 
 ```text
 _spektri-scope.example.com. IN TXT "spektri-key=ed25519:aO0HT/qgPopDkYJ2xGzAHpeI5LyuKQzprjEGZvZAkjo="
 ```
 
-That record approves every scope the key signs, for hosts in that domain, until the
-owner deletes it. The dates, targets and exclusions still come from the signed scope.
-If a signed file is edited by hand, the signature no longer matches and only a hash
-record approves it; `spektri scope sign` signs it again. `spektri scope show` says who
+Because the key record stays the same when the scope changes, renewing a scope needs no
+DNS change:
+
+```bash
+spektri scope renew --scope scope.yaml
+```
+
+`renew` makes the scope valid from today, for the same length as before unless you pass
+`--days`. It can record a new `--approver` or `--ticket`, and it keeps the file's
+comments. The dates, targets and exclusions always come from the signed file. If a
+signed file is edited by hand, its signature no longer matches, so only a hash record
+approves it until `spektri scope sign` signs it again. `spektri scope show` reports who
 signed a scope and whether the signature is valid.
 
-## Assessment packs for clients
+## Assessment packs
 
-A consultant can prepare everything so that the client only double-clicks. One
-command asks the client's name, who receives the results (remembered for next time)
+Consultants can prepare an assessment so that the client only has to double-click. One
+command asks for the client's name, who receives the results (remembered for next time)
 and the same questions as `init`:
 
 ```bash
@@ -188,11 +189,25 @@ spektri new-client
 ```
 
 It writes a signed scope into a folder named after the client (`Acme-Oy/`), builds
-`Acme-Oy-spektri.zip` next to it and prints the DNS records the client publishes.
-Started from a release build, it puts that program in the pack; otherwise pass
-`--program spektri-0.1.0-windows-x64.zip`. Every question also has a flag, for
-example `--client "Acme Oy" --target www.acme.example --approver CISO --ticket ENG-14 -y`.
-Double-clicking Spektri in a folder without a scope offers the same thing.
+`Acme-Oy-spektri.zip` next to it, and prints the DNS records the client must publish.
+When run from a release build, it includes that program in the pack; otherwise pass
+`--program spektri-0.1.0-windows-x64.zip`. Every question also has a flag, for example
+`--client "Acme Oy" --target www.acme.example --approver CISO --ticket ENG-14 -y`.
+Double-clicking Spektri in a folder without a scope offers the same option.
+
+The pack is a single zip containing:
+
+- the approved scope and the program;
+- `Run Spektri.cmd` (Windows) and `Run Spektri.command` (macOS) launchers;
+- a README for the client;
+- `NOTE-FOR-SECURITY-TEAM.txt`, listing the targets, dates, connection rates and the
+  program's SHA-256 hash.
+
+The client unzips it and double-clicks the launcher. Spektri scans, opens the report
+and writes `spektri-results-….zip` for the client to send back. By default that zip
+replaces host names, IP addresses and people's names with pseudonyms (`--redact
+standard` keeps host names). Everything Spektri stores stays in the pack folder, so
+deleting the folder removes it all.
 
 For the next assessment, renew the scope and rebuild the pack. The client's DNS record
 stays valid:
@@ -205,44 +220,33 @@ spektri scope renew --scope Acme-Oy/scope.yaml
 spektri pack --dir Acme-Oy
 ```
 
-`spektri pack` also builds a pack from any folder with a `scope.yaml`, for example one
-made by `spektri init --dir acme`.
+`spektri pack` builds a pack from any folder that has a `scope.yaml`, and
+`spektri export` creates a results zip from any stored run. Share packs through a
+file-sharing link, as e-mail filters often block zips that contain programs.
 
-The pack is one zip with the approved scope, the program, `Run Spektri.cmd` (Windows)
-and `Run Spektri.command` (macOS), a README for the client and a
-`NOTE-FOR-SECURITY-TEAM.txt` that lists the targets, dates, connection rates and the
-program's SHA-256 hash. The client unzips it and double-clicks the launcher. Spektri
-scans, opens the report and writes `spektri-results-….zip` for the client to send back.
-By default that zip replaces host names, IP addresses and people's names with
-pseudonyms (`--redact standard` keeps host names). Everything Spektri stores stays in
-the pack folder, so deleting the folder removes it all.
+## Command reference
 
-Share packs through a file-sharing link: e-mail filters often block zips that contain
-programs. `spektri export` makes the same results zip from any stored run.
-
-## Commands
-
-| Command | What it does |
+| Command | Description |
 |---|---|
-| `spektri start` | Guided mode, also what double-clicking or plain `spektri` runs |
-| `spektri init` | Set up scope and asset files in a few questions |
+| `spektri start` | Guided mode; also what double-clicking or a bare `spektri` runs |
+| `spektri init` | Create scope and asset files in a few questions |
 | `spektri scan network` | Probe the TLS, STARTTLS and SSH endpoints in scope |
 | `spektri check TARGET` | Probe one in-scope endpoint, for example after a fix |
 | `spektri report` | Render a stored run as HTML or JSON (`--audience exec\|tech`, `--redact share`) |
+| `spektri plan` | Show the migration plan, grouped into waves |
 | `spektri export` | Zip a run's reports to send out (host names hidden by default) |
+| `spektri accept FINDING` | Record a time-limited risk acceptance (at most a year, with owner and reason) |
 | `spektri new-client` | Prepare a client's signed scope and assessment pack in one step |
 | `spektri pack` | Build an assessment pack from a folder with a scope |
-| `spektri plan` | Show the migration plan, grouped into waves |
-| `spektri accept FINDING` | Record a time-limited risk acceptance (at most a year, with owner and reason) |
-| `spektri assets show\|import` | Show asset scores, or convert a CMDB CSV into `assets.yaml` |
+| `spektri scope show\|hash\|sign\|renew` | Validate a scope file, print its DNS proof, sign it or renew its dates |
 | `spektri policy show\|verify\|explain\|import` | Inspect, verify and import signed policy bundles |
-| `spektri scope show\|hash\|sign\|renew` | Validate a scope file, print its DNS proof, sign it, or renew its dates |
-| `spektri audit show\|verify` | Read the audit log; check its hash chain |
+| `spektri assets show\|import` | Show asset scores, or convert a CMDB CSV into `assets.yaml` |
+| `spektri audit show\|verify` | Read the audit log and check its hash chain |
 | `spektri purge` | Delete stored runs (`--keep N` or `--all`) |
 | `spektri where` | Show where Spektri keeps its data |
 | `spektri version` | Show the Spektri and policy versions |
 
-Run any command with `--help` for its options. Data lives in
+Run any command with `--help` for its options. Data is stored in
 `~/.local/share/spektri` (or `$XDG_DATA_HOME/spektri`); set `SPEKTRI_HOME` or pass
 `--home` to use another directory.
 
@@ -252,10 +256,10 @@ Run any command with `--help` for its options. Data lives in
 |---|---|
 | 0 | Success |
 | 1 | An open finding is at or above `--fail-on` (P1 to P4) |
-| 2 | Error: bad input, invalid policy, or no endpoint could be scanned |
+| 2 | Error: bad input, invalid policy, no endpoint could be scanned, or cancelled |
 | 3 | Scope violation: a requested target is not approved by the scope file |
 
-`--fail-on P1` makes Spektri usable as a CI gate.
+With `--fail-on P1`, Spektri works as a CI gate.
 
 ## Profiles
 
@@ -300,7 +304,7 @@ Two conventions are fixed in the policy so that results are reproducible:
 - The deadline factor `D` compares **whole years remaining**, rounded down, with the
   year buckets, and exact days with the day bucket.
 
-With these, the specification's worked example reproduces exactly: a classical X25519
+With these conventions the reference examples reproduce exactly: a classical X25519
 key exchange on a critical internet-facing service scores **62 (P2)**, and a P-256
 intermediate CA scores **74 (P1)** because of the 15 March 2027 distrust date.
 `tests/golden/` checks both on every commit.
@@ -308,8 +312,8 @@ intermediate CA scores **74 (P1)** because of the 15 March 2027 distrust date.
 ## The signed policy
 
 Rules, deadlines, profiles, remediations and regulatory mappings live in a YAML policy
-bundle (`src/spektri/policy/bundles/`), not in code. Updating the rules does not need a
-new release.
+bundle (`src/spektri/policy/bundles/`), not in code, so updating the rules does not
+need a new release.
 
 Every bundle carries two signatures, and both must verify:
 
@@ -317,8 +321,8 @@ Every bundle carries two signatures, and both must verify:
 - an ML-DSA-65 signature (`.mldsa65.sig`) with the context string `spektri-policy-v1`.
 
 The public keys are pinned in `src/spektri/policy/keys/keyring.json`. Spektri also
-refuses to load a bundle older than the newest one it has seen (rollback protection)
-or one past its expiry date.
+refuses a bundle older than the newest one it has seen (rollback protection) or one
+past its expiry date.
 
 ```bash
 spektri policy verify path/to/bundle.yaml
@@ -328,28 +332,20 @@ spektri policy verify path/to/bundle.yaml
 spektri policy import path/to/bundle.yaml
 ```
 
-> **Development keys.** The bundle in this repository is signed with throwaway
-> development keys, and Spektri shows a red warning while they are in use. Before the
-> first release, the maintainer generates the real keys offline and re-signs the
-> bundles with one command:
->
-> ```bash
-> python tools/policy_sign.py keygen /path/to/offline/keys
-> ```
->
-> `keygen` pins the new public keys in `keyring.json`, clears the development flag and
-> signs every built-in bundle. Private keys never enter the repository.
-> [RELEASING.md](RELEASING.md) has the full steps, and `tools/release_check.py` (run by
-> CI on every release tag) fails while the development keys are pinned.
+> **Development keys.** The bundles in this repository are signed with throwaway
+> development keys, and Spektri shows a warning while they are in use. Before the first
+> release, the maintainer generates the real keys offline and re-signs the bundles; see
+> [RELEASING.md](RELEASING.md). `tools/release_check.py`, which runs on every release
+> tag, fails while development keys are pinned.
 
-## The lab
+## Test lab
 
 `lab/` holds an isolated Docker Compose network with servers that cover each case:
 hybrid and classical nginx, an ML-KEM-only server, P-256 and P-384 CAs, RSA-1024 and
 SHA-1 certificates, OpenSSH 9.6 and 10, Dropbear, Postfix with STARTTLS and
-strongSwan. The network has no route out. See [lab/README.md](lab/README.md) for the
-expected result of each service and how to check for egress with tcpdump. The `lab`
-workflow builds it, scans it and checks both on GitHub Actions.
+strongSwan. The network has no route out. [lab/README.md](lab/README.md) lists the
+expected result for each service and shows how to confirm with tcpdump that nothing
+leaves the network. The `lab` workflow builds, scans and checks it on GitHub Actions.
 
 ## Development
 
@@ -370,25 +366,22 @@ python3.13 -m venv .venv
 .venv/bin/pytest
 ```
 
-The test suite runs every probe against loopback servers started inside the tests, so
-it needs no network access and no Docker. It includes golden tests for the worked
-example, property tests for the risk engine, fuzz tests for the wire parsers, policy
+The test suite runs every probe against loopback servers started by the tests, so it
+needs neither network access nor Docker. It includes golden tests for the reference
+examples, property tests for the risk engine, fuzz tests for the wire parsers, policy
 signature and rollback tests, and safety tests for the scope guard, rate limiter, audit
 log and egress. `pytest -m "not slow"` skips the 50-endpoint benchmark.
 
-Some tests need the machine running the tests to have OpenSSL 3.5 or newer (to start
-an ML-KEM test server) or Python 3.13 (to read the full chain). They skip elsewhere;
-CI runs them in a Debian 13 container.
+Some tests need OpenSSL 3.5 or newer (to start an ML-KEM test server) or Python 3.13
+(to read the full chain) and skip elsewhere; CI runs them in a Debian 13 container.
+`tests/fuzz/fuzz_parsers.py` is an [Atheris](https://github.com/google/atheris) harness
+for longer fuzzing runs.
 
-`python packaging/build.py` builds the standalone program for the machine it runs on
-and tests it end to end (after `pip install . -r packaging/requirements.txt`). The
+`python packaging/build.py` builds the standalone program for the current platform and
+tests it end to end (after `pip install . -r packaging/requirements.txt`). The
 `release` workflow runs it on Windows, macOS and Linux.
 
-`tests/fuzz/fuzz_parsers.py` is an [Atheris](https://github.com/google/atheris)
-harness for longer fuzzing runs outside pytest.
-
-Contributions are welcome. Please read [SECURITY.md](SECURITY.md) before reporting a
-security problem.
+Contributions are welcome.
 
 ## Roadmap
 
@@ -399,29 +392,29 @@ security problem.
 - **v0.3:** CBOM (CycloneDX) and SARIF output, code and configuration collectors
   (including IKE/IPsec), an encrypted database, and opt-in signed policy updates.
 
-## Known deviations from the specification
+## Limitations
 
-These are deliberate choices or current limits in this build:
+Current limits and deliberate design choices in this release:
 
-- **Storage** uses the standard library's `sqlite3` with file permissions (0600)
-  instead of SQLAlchemy with SQLCipher. Encryption at rest is planned for v0.3.
+- **Storage** uses the standard library's `sqlite3` with owner-only file permissions
+  (0600) rather than an encrypted database. Encryption at rest is planned for v0.3.
 - **ML-DSA-65** signatures are verified with `cryptography` (OpenSSL 3.5 or newer)
   rather than liboqs. If the installed `cryptography` lacks ML-DSA, policy verification
   fails closed.
 - **Python 3.12** exposes only the leaf certificate, so chain checks such as the P-256
-  CA rule need Python 3.13. On 3.12 the coverage list notes "leaf certificate only".
-- **Ubuntu CI** uses OpenSSL 3.0, where the ML-KEM test servers cannot start; those tests
-  skip there and run in the OpenSSL 3.5 container job.
+  CA rule need Python 3.13. On 3.12 the report's coverage list notes "leaf certificate
+  only".
 - **Egress** is checked in-process (every socket opened during a scan is recorded and
-  compared with the approved list) rather than in a separate network namespace. The
-  lab README shows the packet-capture check.
+  compared with the approved list) rather than in a separate network namespace.
 - **Standalone builds** are not code-signed yet, so Windows SmartScreen and macOS
   Gatekeeper warn on first start. macOS builds are for Apple silicon only.
-- **CBOM and SARIF** output are not in this build (v0.3).
-- **DNS proof** also accepts a `spektri-key=ed25519:<key>` record that names the key
-  which signed the scope, besides the scope hash the specification describes, so that
-  renewing a scope needs no DNS change. Ed25519 is used because an ML-DSA public key does
-  not fit in a TXT record.
+- **DNS key records** use Ed25519, because an ML-DSA public key does not fit in a TXT
+  record. They only decide which targets Spektri itself will contact.
+
+## Security
+
+Only scan systems you own or are authorised to test. To report a vulnerability in
+Spektri, see [SECURITY.md](SECURITY.md).
 
 ## Licence
 
