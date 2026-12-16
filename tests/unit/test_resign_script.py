@@ -126,3 +126,26 @@ def test_pushes_an_earlier_signed_copy_that_never_reached_github(
     assert result.returncode == 0 and "never pushed" in result.stdout
     assert git(origin, "rev-parse", "main") == git(owner, "rev-parse", "HEAD")
     assert signed(origin, "main")
+
+
+def test_a_pull_that_updates_the_script_does_not_disturb_the_run(
+    repos: tuple[Path, Path, Path],
+) -> None:
+    origin, owner, other = repos
+    # The script is in the repository, and the run's own pull brings a new version of it.
+    for clone in (owner, other):
+        (clone / "tools").mkdir()
+        git(clone, "pull", "-q", "origin", "main")
+    (owner / "tools" / "resign.sh").write_bytes(SCRIPT.read_bytes())
+    git(owner, "add", "tools")
+    git(owner, "commit", "-q", "-S", "-m", "add the script")
+    git(owner, "push", "-q", "origin", "main")
+    git(other, "pull", "-q", "origin", "main")
+    (other / "tools" / "resign.sh").write_text("#!/bin/sh\necho replaced\n" + "#\n" * 500)
+    git(other, "commit", "-q", "-am", "change the script")
+    push_unsigned(other, "one")
+    result = run(owner, "sh", "tools/resign.sh", "main", check=False)
+    assert result.returncode == 0, result.stderr
+    assert "signed and pushed 2 commit(s)" in result.stdout and "replaced" not in result.stdout
+    assert (owner / "tools" / "resign.sh").read_text().startswith("#!/bin/sh\necho replaced")
+    assert signed(origin, "main") and signed(origin, "main~1")

@@ -11,6 +11,16 @@
 # have uncommitted changes, or if your branch has commits that are not on GitHub.
 set -eu
 
+# Run from a copy: the pull below may update this file, and a shell reads its script as
+# it goes (on Windows the file could not be replaced while it is open at all). A change
+# to this script therefore takes effect on the run after the one that pulled it.
+if [ -z "${RESIGN_COPY:-}" ]; then
+    copy=$(mktemp "${TMPDIR:-/tmp}/resign.XXXXXX")
+    cp "$0" "$copy"
+    RESIGN_COPY=$copy exec sh "$copy" "$@"
+fi
+trap 'rm -f "$RESIGN_COPY"' EXIT
+
 BRANCH=${1:-claude/awesome-mendel-y70v02}
 REMOTE=origin
 
