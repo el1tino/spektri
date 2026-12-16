@@ -176,12 +176,27 @@ def test_only_the_guarded_module_opens_connections() -> None:
 
 def test_no_module_reads_private_keys() -> None:
     forbidden = ("load_pem_private_key", "load_der_private_key", "load_ssh_private_key")
-    allowed = {"policy/sign.py"}  # the maintainer's policy signing tool, never used in a scan
+    allowed = {
+        "policy/sign.py",  # the maintainer's policy signing tool, never used in a scan
+        # Spektri's own scope-signing key from its data directory, used by `init`, `scope
+        # sign/renew` and `new-client`: never a scanned server's key, never read in a scan.
+        "core/scope_signing.py",
+    }
     hits = [
         p.relative_to(SRC).as_posix()
         for p in SRC.rglob("*.py")
         if any(f in p.read_text(encoding="utf-8") for f in forbidden)
         and p.relative_to(SRC).as_posix() not in allowed
+    ]
+    assert not hits
+
+
+def test_scans_never_import_the_scope_signing_key() -> None:
+    scan_code = [SRC / "runner.py", SRC / "core" / "scope.py", *(SRC / "collectors").rglob("*.py")]
+    hits = [
+        p.relative_to(SRC).as_posix()
+        for p in scan_code
+        if "scope_signing" in p.read_text(encoding="utf-8")
     ]
     assert not hits
 

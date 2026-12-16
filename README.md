@@ -39,9 +39,12 @@ else on the network.
   that may be probed. Excluded addresses (for example OT and ICS networks) are never
   touched.
 - **Proof for internet targets.** A public host name is probed only if its domain
-  publishes the scope hash in a DNS TXT record at `_spektri-scope.<domain>`. Public IP
-  literals are refused. Private and loopback addresses need no DNS proof. Spektri asks
-  the system's DNS servers; set `SPEKTRI_DNS_SERVER` to use a specific one.
+  publishes a DNS TXT record at `_spektri-scope.<domain>`. The record holds either the
+  scope hash, which approves that exact file, or the public key that signed the scope,
+  which approves every scope that key signs until the record is deleted (see
+  [Renewing a scope](#renewing-a-scope)). Public IP literals are refused. Private and
+  loopback addresses need no DNS proof. Spektri asks the system's DNS servers; set
+  `SPEKTRI_DNS_SERVER` to use a specific one.
 - **Gentle by default.** At most 10 new connections per second, one connection at a
   time per host, and a 5-second timeout. Raising these needs `--i-accept-load`. Scopes
   larger than a /16 need `--confirm-large-scope`.
@@ -105,8 +108,8 @@ spektri init
 `init` asks six questions: which regulatory profiles apply, which targets and ports to
 scan, who approved the scan and under which ticket, how long your data must stay
 confidential (2, 7, 10 or 25 years), which OT addresses to exclude, and whether to run
-a first scan. It writes `scope.yaml` and `assets.yaml` and prints the DNS TXT record to
-publish for any internet domains.
+a first scan. It writes `scope.yaml` and `assets.yaml`, signs the scope with your
+Spektri key, and prints the DNS TXT record to publish for any internet domains.
 
 Then scan and read the report:
 
@@ -144,19 +147,66 @@ exclude:
 ```
 
 `spektri scope show` lists exactly which targets a scope file would scan, and
-`spektri scope hash` prints the TXT record value for DNS proof.
+`spektri scope hash` prints the TXT records for DNS proof.
+
+### Renewing a scope
+
+A scope is valid for a limited time (30 days by default). To make it valid from today
+again, with the same targets:
+
+```bash
+spektri scope renew --scope scope.yaml
+```
+
+`renew` keeps the previous length unless you pass `--days`, can record a new
+`--approver` or `--ticket`, and keeps the file's comments.
+
+Every edit changes the scope hash, so a hash record in DNS would have to be replaced at
+each renewal. Signed scopes avoid that. `spektri init`, `spektri scope renew` and
+`spektri new-client` sign the scope with an Ed25519 key that Spektri creates on first
+use in its data directory (`spektri where` shows the path; keep a backup). The domain
+owner publishes one record that names the key:
+
+```text
+_spektri-scope.example.com. IN TXT "spektri-key=ed25519:aO0HT/qgPopDkYJ2xGzAHpeI5LyuKQzprjEGZvZAkjo="
+```
+
+That record approves every scope the key signs, for hosts in that domain, until the
+owner deletes it. The dates, targets and exclusions still come from the signed scope.
+If a signed file is edited by hand, the signature no longer matches and only a hash
+record approves it; `spektri scope sign` signs it again. `spektri scope show` says who
+signed a scope and whether the signature is valid.
 
 ## Assessment packs for clients
 
-A consultant can prepare everything so that the client only double-clicks:
+A consultant can prepare everything so that the client only double-clicks. One
+command asks the client's name, who receives the results (remembered for next time)
+and the same questions as `init`:
 
 ```bash
-spektri init --dir acme
+spektri new-client
+```
+
+It writes a signed scope into a folder named after the client (`Acme-Oy/`), builds
+`Acme-Oy-spektri.zip` next to it and prints the DNS records the client publishes.
+Started from a release build, it puts that program in the pack; otherwise pass
+`--program spektri-0.1.0-windows-x64.zip`. Every question also has a flag, for
+example `--client "Acme Oy" --target www.acme.example --approver CISO --ticket ENG-14 -y`.
+Double-clicking Spektri in a folder without a scope offers the same thing.
+
+For the next assessment, renew the scope and rebuild the pack. The client's DNS record
+stays valid:
+
+```bash
+spektri scope renew --scope Acme-Oy/scope.yaml
 ```
 
 ```bash
-spektri pack --dir acme --client "Acme Oy" --consultant "Your Name <you@example.com>" --program spektri-0.1.0-windows-x64.zip
+spektri pack --dir Acme-Oy
 ```
+
+`spektri pack` also builds a pack from any folder with a `scope.yaml`, for example one
+made by `spektri init --dir acme`.
 
 The pack is one zip with the approved scope, the program, `Run Spektri.cmd` (Windows)
 and `Run Spektri.command` (macOS), a README for the client and a
@@ -180,12 +230,13 @@ programs. `spektri export` makes the same results zip from any stored run.
 | `spektri check TARGET` | Probe one in-scope endpoint, for example after a fix |
 | `spektri report` | Render a stored run as HTML or JSON (`--audience exec\|tech`, `--redact share`) |
 | `spektri export` | Zip a run's reports to send out (host names hidden by default) |
-| `spektri pack` | Build an assessment pack for a client |
+| `spektri new-client` | Prepare a client's signed scope and assessment pack in one step |
+| `spektri pack` | Build an assessment pack from a folder with a scope |
 | `spektri plan` | Show the migration plan, grouped into waves |
 | `spektri accept FINDING` | Record a time-limited risk acceptance (at most a year, with owner and reason) |
 | `spektri assets show\|import` | Show asset scores, or convert a CMDB CSV into `assets.yaml` |
 | `spektri policy show\|verify\|explain\|import` | Inspect, verify and import signed policy bundles |
-| `spektri scope show\|hash` | Validate a scope file; print its DNS proof |
+| `spektri scope show\|hash\|sign\|renew` | Validate a scope file, print its DNS proof, sign it, or renew its dates |
 | `spektri audit show\|verify` | Read the audit log; check its hash chain |
 | `spektri purge` | Delete stored runs (`--keep N` or `--all`) |
 | `spektri where` | Show where Spektri keeps its data |
@@ -367,6 +418,10 @@ These are deliberate choices or current limits in this build:
 - **Standalone builds** are not code-signed yet, so Windows SmartScreen and macOS
   Gatekeeper warn on first start. macOS builds are for Apple silicon only.
 - **CBOM and SARIF** output are not in this build (v0.3).
+- **DNS proof** also accepts a `spektri-key=ed25519:<key>` record that names the key
+  which signed the scope, besides the scope hash the specification describes, so that
+  renewing a scope needs no DNS change. Ed25519 is used because an ML-DSA public key does
+  not fit in a TXT record.
 
 ## Licence
 

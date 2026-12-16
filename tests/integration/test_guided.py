@@ -17,7 +17,8 @@ from typer.testing import CliRunner
 from spektri.cli import app as app_module
 from spektri.cli import common, guided
 from spektri.cli.app import app
-from spektri.cli.pack import PACK_FILE, PackInfo
+from spektri.cli.pack import PACK_FILE, PackInfo, bundled_program, find_program
+from spektri.core.scope import load_scope, scope_signer
 from support import PKI, TLSServer, running, tls_context, write_scope
 
 runner = CliRunner()
@@ -153,7 +154,7 @@ def test_pack_then_double_click_scans_and_writes_results_to_send(
 def test_start_without_a_scope_walks_through_setup(tmp_path: Path, pki_p256: PKI) -> None:
     tls = TLSServer(host="127.0.0.2", context=tls_context(pki_p256))
     with running(tls):
-        answers = ["y", "", "127.0.0.2", str(tls.port), "CISO", "CHG-1", "", "", "y"]
+        answers = ["1", "", "127.0.0.2", str(tls.port), "CISO", "CHG-1", "", "", "y"]
         code, out = cli("start", "--dir", str(tmp_path), input="\n".join(answers) + "\n")
     assert code == 0, out
     assert (tmp_path / "scope.yaml").is_file()
@@ -177,9 +178,122 @@ def test_start_with_an_expired_pack_scope_says_who_to_ask(tmp_path: Path) -> Non
 
 
 def test_start_declined_does_nothing(tmp_path: Path) -> None:
-    code, out = cli("start", "--dir", str(tmp_path), input="n\n")
-    assert code == 0 and "There is no scope file" in out
+    code, out = cli("start", "--dir", str(tmp_path), input="n\n3\n")
+    assert code == 0 and "There is no scope file" in out and "Type 1, 2 or 3" in out
     assert not (tmp_path / "scope.yaml").exists()
+
+
+def test_start_menu_prepares_a_client_pack(tmp_path: Path) -> None:
+    answers = ["2", "Acme Oy", "Dana <dana@example.com>", "", "www.acme.example", "",
+               "CISO", "ENG-1", "", "", ""]  # fmt: skip
+    code, out = cli("start", "--dir", str(tmp_path), input="\n".join(answers) + "\n")
+    assert code == 0, out
+    assert (tmp_path / "Acme-Oy" / "scope.yaml").is_file()
+    assert (tmp_path / "Acme-Oy-spektri.zip").is_file()
+    assert '_spektri-scope.www.acme.example. IN TXT "spektri-key=ed25519:' in out
+    assert common.settings().consultant == "Dana <dana@example.com>"
+
+
+def test_new_client_builds_a_signed_pack_in_one_step(tmp_path: Path) -> None:
+    release = _fake_release(tmp_path)
+    code, out = cli(
+        "new-client", "-y", "--dir", str(tmp_path), "--client", "Acme Oy",
+        "--consultant", "Dana <dana@example.com>", "--target", "www.acme.example",
+        "--target", "10.1.2.3", "--approver", "CISO", "--ticket", "ENG-1",
+        "--program", str(release), "--profile", "nis2",
+    )  # fmt: skip
+    assert code == 0, out
+    folder = tmp_path / "Acme-Oy"
+    scope = load_scope(folder / "scope.yaml")
+    signer, problem = scope_signer(scope)
+    assert signer and problem is None and scope.name == "Acme Oy"
+    record = f'_spektri-scope.www.acme.example. IN TXT "spektri-key={signer}"'
+    assert record in out and "stay valid when you renew" in out
+    with zipfile.ZipFile(tmp_path / "Acme-Oy-spektri.zip") as zf:
+        readme = zf.read("Acme-Oy-spektri/README.txt").decode()
+        assert record in readme and "Dana <dana@example.com>'s Spektri key" in readme
+        assert zf.read("Acme-Oy-spektri/scope.yaml") == (folder / "scope.yaml").read_bytes()
+        assert "Acme-Oy-spektri/spektri/spektri" in zf.namelist()
+    # The global profile choice is left alone; the consultant is remembered.
+    assert info_profiles(tmp_path / "Acme-Oy-spektri.zip") == ["nis2"]
+    assert common.settings().policy.profiles == ["eu-baseline"]
+    assert common.settings().consultant == "Dana <dana@example.com>"
+
+    # The same client twice: refused, with the renewal commands.
+    code, out = cli("new-client", "-y", "--dir", str(tmp_path), "--client", "Acme Oy",
+                    "--target", "10.1.2.3", "--approver", "CISO", "--ticket", "ENG-2")  # fmt: skip
+    assert code == 2 and "already exists" in out and "spektri scope renew" in out
+
+    # Renewal: new dates, same DNS record, and pack rebuilds with the remembered names.
+    code, out = cli("scope", "renew", "--scope", str(folder / "scope.yaml"), "--days", "10")
+    assert code == 0, out
+    assert "nothing to change" in out and f"spektri pack --dir {folder}" in out
+    renewed = load_scope(folder / "scope.yaml")
+    assert scope_signer(renewed)[0] == signer
+    assert renewed.valid_until == dt.date.today() + dt.timedelta(days=10)
+    code, out = cli("pack", "--dir", str(folder), "-o", str(tmp_path / "again.zip"))
+    assert code == 0, out
+    with zipfile.ZipFile(tmp_path / "again.zip") as zf:
+        info = PackInfo.model_validate(yaml.safe_load(zf.read("Acme-Oy-spektri/" + PACK_FILE)))
+    assert (info.client, info.consultant) == ("Acme Oy", "Dana <dana@example.com>")
+
+
+def info_profiles(pack: Path) -> list[str]:
+    with zipfile.ZipFile(pack) as zf:
+        name = next(n for n in zf.namelist() if n.endswith("/" + PACK_FILE))
+        return PackInfo.model_validate(yaml.safe_load(zf.read(name))).profiles
+
+
+def test_a_release_build_packs_only_its_own_program_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = tmp_path / "spektri-0.1.0-linux-x64"
+    (release / "_internal").mkdir(parents=True)
+    (release / "spektri").write_bytes(b"#!/bin/sh\n")
+    (release / "_internal" / "base_library.zip").write_bytes(b"lib")
+    (release / "LICENSE").write_text("Apache-2.0")
+    # What a double-click in the program's folder leaves behind must stay out of packs.
+    (release / "reports").mkdir()
+    (release / "reports" / "old.html").write_text("<html>")
+    (release / "scope.yaml").write_text("x")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(release / "spektri"))
+    assert bundled_program() == release.resolve()
+    assert sorted(path for path, _ in find_program(release).paths) == [
+        "LICENSE",
+        "_internal/base_library.zip",
+        "spektri",
+    ]
+
+
+def test_new_client_needs_a_consultant(tmp_path: Path) -> None:
+    code, out = cli("new-client", "-y", "--dir", str(tmp_path), "--client", "A",
+                    "--target", "10.1.2.3", "--approver", "CISO", "--ticket", "T")  # fmt: skip
+    assert code == 2 and "--consultant is required" in out
+    assert not (tmp_path / "A").exists()
+
+
+def test_scope_sign_hash_and_show(tmp_path: Path) -> None:
+    path = write_scope(tmp_path / "scope.yaml", ["www.example.com:443"])
+    code, out = cli("scope", "show", "--scope", str(path))
+    assert code == 0 and "signature none" in out
+    code, out = cli("scope", "sign", "--scope", str(path))
+    assert code == 0, out
+    signer, _ = scope_signer(load_scope(path))
+    assert f"signed {path} with {signer}" in out
+    assert f'_spektri-scope.www.example.com. IN TXT "spektri-key={signer}"' in out
+    code, out = cli("scope", "show", "--scope", str(path))
+    assert code == 0 and f"signed by {signer}" in out
+    code, out = cli("scope", "hash", "--scope", str(path))
+    digest = load_scope(path).sha256()
+    assert code == 0 and f"spektri-key={signer}" in out and f"spektri-scope={digest}" in out
+
+    # Editing a signed file by hand voids the key record, and the commands say so.
+    path.write_text(path.read_text().replace("name: ", "name: edited-"))
+    code, out = cli("scope", "show", "--scope", str(path))
+    assert code == 0 and "changed after it was signed" in out
+    code, out = cli("scope", "hash", "--scope", str(path))
+    assert "re-sign it with: spektri scope sign" in out and "spektri-key=" not in out
 
 
 def test_pack_refuses_an_expired_scope_and_unsafe_program_zips(tmp_path: Path) -> None:
@@ -210,7 +324,7 @@ def test_no_arguments_in_a_window_starts_guided_mode(
     monkeypatch.setattr(common.os, "geteuid", lambda: 1000, raising=False)
     monkeypatch.setattr(guided, "is_interactive", lambda: True)
     monkeypatch.setattr(sys, "argv", ["spektri"])
-    monkeypatch.setattr(sys, "stdin", io.StringIO("n\n"))
+    monkeypatch.setattr(sys, "stdin", io.StringIO("3\n"))
     with pytest.raises(SystemExit) as exit_info:
         app_module.main()
     assert exit_info.value.code == 0

@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import re
 import stat
+import sys
 import tempfile
 import zipfile
 from collections.abc import Iterator
@@ -36,8 +37,9 @@ from spektri.core.scope import (
     host_port,
     load_scope,
     parse_endpoint,
+    preferred_records,
     proof_names,
-    proof_record,
+    scope_signer,
 )
 from spektri.core.textio import file_present, read_text
 from spektri.report.context import plural
@@ -46,6 +48,9 @@ PACK_FILE = "spektri-pack.yaml"
 PACK_FORMAT = "spektri-pack/1"
 PROGRAM_DIR = "spektri"
 PROGRAM_NAMES = ("spektri.exe", "spektri")
+# What a release folder holds besides the program; anything else in it (scope files,
+# reports, other clients' packs) stays out of the pack.
+PROGRAM_EXTRAS = ("_internal", "LICENSE", "README.txt")
 EXPIRY_WARNING_DAYS = 7
 
 RUN_CMD = r"""@echo off
@@ -129,11 +134,15 @@ class Program:
 
 @dataclass(frozen=True)
 class PackResult:
+    """The pack written, and the DNS records the client must publish (if any)."""
+
     path: Path
     endpoints: int
     proof_names: list[str]
     program: str | None
     warnings: list[str]
+    signed: bool = False
+    records: list[str] = field(default_factory=list)
 
 
 def slug(text: str) -> str:
@@ -147,6 +156,13 @@ def _safe_member(name: str) -> PurePosixPath | None:
     return path
 
 
+def bundled_program() -> Path | None:
+    """The folder of the running Spektri program, when it runs as a release build."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return None
+
+
 def find_program(source: Path) -> Program:
     """A release folder (with spektri.exe or spektri in it) or a release zip."""
     if source.is_dir():
@@ -156,7 +172,7 @@ def find_program(source: Path) -> Program:
                 paths = [
                     (p.relative_to(source).as_posix(), p)
                     for p in sorted(source.rglob("*"))
-                    if p.is_file()
+                    if p.is_file() and p.relative_to(source).parts[0] in (name, *PROGRAM_EXTRAS)
                 ]
                 digest = hashlib.sha256(exe.read_bytes()).hexdigest()
                 return Program(name, digest, paths=paths)
@@ -188,10 +204,11 @@ def find_program(source: Path) -> Program:
     raise SpektriError(f"{source} is neither a Spektri release folder nor a release zip")
 
 
-def _scope_checks(scope: ScopeFile, today: date) -> tuple[int, list[str]]:
+def _scope_checks(scope: ScopeFile, today: date, path: Path) -> tuple[int, list[str]]:
     if scope.valid_until < today:
         raise SpektriError(
-            f"the scope expired on {scope.valid_until}; renew it (spektri init --force) first"
+            f"the scope expired on {scope.valid_until}; renew it first: "
+            f"spektri scope renew --scope {path}"
         )
     warnings: list[str] = []
     if (scope.valid_until - today).days < EXPIRY_WARNING_DAYS:
@@ -218,7 +235,7 @@ def build_pack(
     if not file_present(scope_path):
         raise SpektriError(f"{scope_path} not found; create it with: spektri init --dir {source}")
     scope = load_scope(scope_path)
-    endpoints, warnings = _scope_checks(scope, today)
+    endpoints, warnings = _scope_checks(scope, today, scope_path)
     digest = scope.sha256()
     names = proof_names(scope)
     info = PackInfo(
@@ -253,7 +270,21 @@ def build_pack(
     if file_present(source / "assets.yaml"):
         copies.append(("assets.yaml", source / "assets.yaml"))
     _write_pack(output, top, texts, copies, prog)
-    return PackResult(output, endpoints, names, prog.executable if prog else None, warnings)
+    signer, problem = scope_signer(scope)
+    if problem:
+        warnings.append(
+            f"{problem}, so the client needs the hash DNS record; re-sign it with: "
+            f"spektri scope sign --scope {scope_path}"
+        )
+    return PackResult(
+        output,
+        endpoints,
+        names,
+        prog.executable if prog else None,
+        warnings,
+        signed=bool(signer),
+        records=preferred_records(scope),
+    )
 
 
 def _crlf(text: str) -> str:
@@ -332,13 +363,22 @@ def client_readme(info: PackInfo, scope: ScopeFile, names: list[str]) -> str:
     hidden = info.redaction is RedactionMode.SHARE
     dns = ""
     if names:
-        records = "\n".join(f"     {proof_record(n, scope.sha256())}" for n in names)
+        records = "\n".join(f"     {record}" for record in preferred_records(scope))
+        signer, _ = scope_signer(scope)
+        lasting = (
+            f"""
+   The record names {info.consultant}'s Spektri key. You can leave it in
+   place for later assessments by them; delete it to withdraw your approval.
+"""
+            if signer
+            else ""
+        )
         dns = f"""
    If any of these hosts can be reached from the internet, Spektri checks them only
    after the domain owner publishes this DNS record (it proves you approved the scan):
 
 {records}
-
+{lasting}
    Internal servers need no DNS record.
 """
     sent = (

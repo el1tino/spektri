@@ -24,14 +24,16 @@ from spektri.core.errors import SpektriError
 from spektri.core.models import AssetType, Criticality
 from spektri.core.scope import (
     Exclusions,
+    ScopeFile,
     default_scope,
     dump_scope,
     host_port,
     normalise_host,
     parse_endpoint,
-    proof_names,
-    proof_record,
+    preferred_records,
+    scope_signer,
 )
+from spektri.core.scope_signing import load_or_create_signing_key, sign_scope, signing_key_path
 from spektri.core.textio import file_present, read_csv
 
 SHELF_LIFE_HELP = {
@@ -248,7 +250,15 @@ def collect_answers(
     )
 
 
-def write_files(answers: Answers, directory: Path, *, force: bool = False) -> list[Path]:
+def write_files(
+    answers: Answers,
+    directory: Path,
+    *,
+    force: bool = False,
+    name: str | None = None,
+    save_profiles: bool = True,
+) -> list[Path]:
+    """Write a signed scope.yaml and assets.yaml (and, by default, remember the profiles)."""
     directory.mkdir(parents=True, exist_ok=True)
     scope_path = directory / "scope.yaml"
     assets_path = directory / "assets.yaml"
@@ -259,7 +269,7 @@ def write_files(answers: Answers, directory: Path, *, force: bool = False) -> li
         raise SpektriError("--validity-days must be between 1 and 365")
 
     scope = default_scope(
-        name=directory.resolve().name or "spektri",
+        name=name or directory.resolve().name or "spektri",
         approver=answers.approver,
         ticket=answers.ticket,
         hosts=answers.hosts,
@@ -270,6 +280,7 @@ def write_files(answers: Answers, directory: Path, *, force: bool = False) -> li
     )
     ex_hosts, ex_cidrs = classify_exclusions(answers.ot_exclude)
     scope.exclude = Exclusions(hosts=ex_hosts, cidrs=ex_cidrs)
+    scope = sign_scope(scope, load_or_create_signing_key())
     scope_path.write_text(dump_scope(scope), encoding="utf-8")
 
     defaults = {AssetType.ENDPOINT: AssetDefaults(data_shelf_life_years=float(answers.shelf_life))}
@@ -277,6 +288,8 @@ def write_files(answers: Answers, directory: Path, *, force: bool = False) -> li
         dump_assets(AssetsFile(defaults=defaults, assets=answers.assets)), encoding="utf-8"
     )
 
+    if not save_profiles:
+        return [scope_path, assets_path]
     settings = load_settings()
     settings.policy.profiles = answers.profiles
     config = save_settings(settings)
@@ -295,18 +308,30 @@ def print_next_steps(answers: Answers, directory: Path, *, show_command: bool = 
     from spektri.core.scope import load_scope  # noqa: PLC0415
 
     scope = load_scope(directory / "scope.yaml")
-    digest = scope.sha256()
-    console.print(f"\nScope hash: {digest}")
-    names = proof_names(scope)
-    if names:
-        console.print(
-            "Internet-facing hosts need proof that you control the domain. Publish these "
-            "DNS records (one record on a parent domain also covers the hosts under it):"
-        )
-        for name in names:
-            console.print(f"  {proof_record(name, digest)}")
-        console.print("Internal addresses (RFC 1918, loopback, link-local) need no DNS proof.")
+    console.print(f"\nScope hash: {scope.sha256()}")
+    print_dns_records(scope)
     if show_command:
         console.print(
             f"\nNext: spektri scan network --scope {directory / 'scope.yaml'} --report report.html"
         )
+
+
+def print_dns_records(scope: ScopeFile) -> None:
+    """Tell the reader which DNS records internet targets need, if any."""
+    records = preferred_records(scope)
+    if not records:
+        return
+    console.print(
+        "Internet-facing hosts need proof that the domain owner approved the scan. Publish "
+        "these DNS records (one record on a parent domain also covers the hosts under it):"
+    )
+    for record in records:
+        console.print(f"  {record}", soft_wrap=True)  # one line, so it copies cleanly
+    signer, _ = scope_signer(scope)
+    if signer:
+        console.print(
+            "The record names your Spektri signing key, so it stays valid when you renew the "
+            "scope with 'spektri scope renew'. Deleting it withdraws the approval. "
+            f"Keep a backup of {signing_key_path()}."
+        )
+    console.print("Internal addresses (RFC 1918, loopback, link-local) need no DNS proof.")

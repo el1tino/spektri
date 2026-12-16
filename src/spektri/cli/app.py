@@ -38,7 +38,8 @@ from spektri.cli.common import (
     settings,
 )
 from spektri.cli.export import default_export_path, export_run
-from spektri.cli.pack import build_pack, load_pack
+from spektri.cli.newclient import new_client as make_client_pack
+from spektri.cli.pack import PackResult, build_pack, bundled_program, load_pack
 from spektri.core.errors import (
     EXIT_ERROR,
     EXIT_OK,
@@ -56,9 +57,18 @@ from spektri.core.scope import (
     host_port,
     load_scope,
     parse_endpoint,
+    preferred_records,
     proof_names,
     proof_record,
+    scope_signer,
     scope_summary,
+)
+from spektri.core.scope_signing import (
+    load_or_create_signing_key,
+    renew_scope,
+    sign_scope,
+    signing_key_path,
+    write_scope,
 )
 from spektri.core.store import Store
 from spektri.core.textio import file_present, read_csv
@@ -733,9 +743,18 @@ def _start(directory: Path) -> None:
             raise SpektriError(f"this pack has no scope.yaml; ask {pack.consultant} for a new one")
         console.print(
             "\nThere is no scope file in this folder yet. It lists what Spektri may check "
-            "and who approved that."
+            "and who approved that. What would you like to do?\n"
+            "  1  Set one up and check servers from this computer\n"
+            "  2  Prepare an assessment pack for a client to run\n"
+            "  3  Quit"
         )
-        if not typer.confirm("Set one up now?", default=True):
+        choice = _menu_choice(("1", "2", "3"))
+        if choice == "3":
+            raise typer.Exit(EXIT_OK)
+        if choice == "2":
+            console.print()
+            folder, result = make_client_pack(directory)
+            _print_pack(result, folder)
             raise typer.Exit(EXIT_OK)
         answers = wizard.collect_answers(
             profiles=None,
@@ -809,9 +828,9 @@ def _start(directory: Path) -> None:
     with open_store() as store:
         run = store.get_run(None)
         if run is not None and pack:
-            result = export_run(store, run, default_export_path(run, directory), pack.redaction)
+            exported = export_run(store, run, default_export_path(run, directory), pack.redaction)
             console.print(f"\n[bold]Send this file to {escape(pack.consultant)}:[/]", markup=True)
-            console.print(f"  {result.path.resolve()}")
+            console.print(f"  {exported.path.resolve()}")
         elif run is not None:
             console.print(
                 "\nTo send the results to someone with host names hidden, run: spektri export"
@@ -819,17 +838,74 @@ def _start(directory: Path) -> None:
     raise typer.Exit(code)
 
 
+def _menu_choice(choices: tuple[str, ...]) -> str:
+    while True:
+        reply = str(typer.prompt("Choose", default=choices[0])).strip()
+        if reply in choices:
+            return reply
+        console.print(f"Type {', '.join(choices[:-1])} or {choices[-1]}.")
+
+
+def _print_pack(result: PackResult, folder: Path | None = None) -> None:
+    console.print(f"\nwrote {result.path} ({plural(result.endpoints, 'service')} in scope)")
+    if result.program:
+        console.print(f"includes the program: spektri/{result.program}")
+    for warning in result.warnings:
+        err.print(f"[yellow]warning:[/] {escape(warning)}", markup=True, soft_wrap=True)
+    if result.records:
+        console.print(
+            "\nIf any of these hosts are on the internet, the client publishes these DNS "
+            "records before running the pack (they are in its README.txt too):"
+        )
+        for record in result.records:
+            console.print(f"  {record}", soft_wrap=True)
+        if result.signed:
+            console.print(
+                "They name your Spektri signing key, so they stay valid when you renew this "
+                f"scope. Keep a backup of {signing_key_path()}."
+            )
+        else:
+            console.print(
+                "Tip: sign the scope (spektri scope sign) and the client's record will stay "
+                "valid when you renew it."
+            )
+    if folder is not None:
+        console.print(f"\nKeep the folder {folder}. To renew this client's scope later, run:")
+        console.print(f"  spektri scope renew --scope {folder / 'scope.yaml'}", soft_wrap=True)
+        console.print(f"  spektri pack --dir {folder}", soft_wrap=True)
+    console.print(
+        "\nShare the zip through a file-sharing link: e-mail filters often block zips that "
+        "contain programs."
+    )
+
+
+ClientOpt = Annotated[
+    str | None,
+    typer.Option("--client", help="The client organisation's name (default: the scope's name)."),
+]
+ConsultantOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--consultant",
+        help="Who prepared the pack and receives the results, e.g. 'Name <email>' "
+        "(default: the name spektri new-client remembered).",
+    ),
+]
+PackRedactOpt = Annotated[
+    RedactionMode,
+    typer.Option(
+        "--redact",
+        help="What the client sends back. share (default): host names and IPs hidden; "
+        "standard: included.",
+    ),
+]
+
+
 @app.command()
 @cli_errors
 def pack(
-    client: Annotated[str, typer.Option("--client", help="The client organisation's name.")],
-    consultant: Annotated[
-        str,
-        typer.Option(
-            "--consultant",
-            help="Who prepared the pack and receives the results, e.g. 'Name <email>'.",
-        ),
-    ],
+    client: ClientOpt = None,
+    consultant: ConsultantOpt = None,
     directory: Annotated[
         Path,
         typer.Option("--dir", help="Folder with scope.yaml and assets.yaml (default: here)."),
@@ -842,44 +918,115 @@ def pack(
         Path | None,
         typer.Option("--output", "-o", help="Zip to write (default: <client>-spektri.zip)."),
     ] = None,
-    redact: Annotated[
-        RedactionMode,
-        typer.Option(
-            "--redact",
-            help="What the client sends back. share (default): host names and IPs hidden; "
-            "standard: included.",
-        ),
-    ] = RedactionMode.SHARE,
+    redact: PackRedactOpt = RedactionMode.SHARE,
     profile: ProfileOpt = None,
 ) -> None:
     """Build an assessment pack: the client double-clicks it and sends the results back."""
-    profiles = profile or settings().policy.profiles
+    current = settings()
+    profiles = profile or current.policy.profiles
     load_policy(profiles)  # unknown profiles fail here, not on the client's computer
+    scope_path = directory / "scope.yaml"
+    if not client and file_present(scope_path):
+        client = load_scope(scope_path).name
+    consultant = consultant or current.consultant
+    if not consultant:
+        raise SpektriError("--consultant is required, e.g. --consultant 'Name <email>'")
     result = build_pack(
         directory,
-        client=client,
+        client=client or directory.resolve().name,
         consultant=consultant,
         output=output,
-        program=program,
+        program=program or bundled_program(),
         profiles=profiles,
         redaction=redact,
     )
-    console.print(f"wrote {result.path} ({plural(result.endpoints, 'service')} in scope)")
-    if result.program:
-        console.print(f"includes the program: spektri/{result.program}")
-    for warning in result.warnings:
-        err.print(f"[yellow]warning:[/] {escape(warning)}", markup=True, soft_wrap=True)
-    if result.proof_names:
-        console.print(
-            "If any of these hosts are on the internet, the client publishes the DNS records "
-            "listed in the pack's README.txt before running it:"
-        )
-        for name in result.proof_names:
-            console.print(f"  {name}")
-    console.print(
-        "Share the zip through a file-sharing link: e-mail filters often block zips that "
-        "contain programs."
+    _print_pack(result)
+
+
+@app.command("new-client")
+@cli_errors
+def new_client(
+    client: ClientOpt = None,
+    consultant: ConsultantOpt = None,
+    directory: Annotated[
+        Path,
+        typer.Option("--dir", help="Where to create the client's folder and pack (default: here)."),
+    ] = Path(),
+    profile: ProfileOpt = None,
+    target: Annotated[
+        list[str] | None,
+        typer.Option("--target", "-t", help="Host, IP, CIDR or HOST:PORT to put in scope."),
+    ] = None,
+    targets_csv: Annotated[
+        Path | None,
+        typer.Option(
+            "--targets-csv", help="CSV with a 'target' column (and optional owner, criticality)."
+        ),
+    ] = None,
+    port: Annotated[
+        list[int] | None, typer.Option("--port", help="Ports for hosts and CIDRs (default 443).")
+    ] = None,
+    approver: Annotated[
+        str | None, typer.Option("--approver", help="Who at the client approved the scan.")
+    ] = None,
+    ticket: Annotated[
+        str | None, typer.Option("--ticket", help="Engagement, change or approval reference.")
+    ] = None,
+    validity_days: Annotated[
+        int, typer.Option("--validity-days", help="How long the client may run it (30 days).")
+    ] = 30,
+    shelf_life: Annotated[
+        int | None,
+        typer.Option(
+            "--shelf-life",
+            help="How long the client's data must stay confidential, in years (2, 7, 10, 25).",
+        ),
+    ] = None,
+    ot_exclude: Annotated[
+        list[str] | None,
+        typer.Option("--ot-exclude", help="OT/ICS addresses never to probe."),
+    ] = None,
+    program: Annotated[
+        Path | None,
+        typer.Option(
+            "--program",
+            help="Spektri release zip or folder to include (default: this program, when it "
+            "is a release build).",
+        ),
+    ] = None,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Zip to write (default: <client>-spektri.zip)."),
+    ] = None,
+    redact: PackRedactOpt = RedactionMode.SHARE,
+    non_interactive: Annotated[
+        bool, typer.Option("--non-interactive", "-y", help="Never prompt.")
+    ] = False,
+    force: Annotated[
+        bool, typer.Option("--force", help="Overwrite the client's existing folder.")
+    ] = False,
+) -> None:
+    """Prepare a client's assessment in one step: a signed scope and a pack to send them."""
+    folder, result = make_client_pack(
+        directory,
+        client=client,
+        consultant=consultant,
+        profiles=profile,
+        targets=target,
+        targets_csv=targets_csv,
+        ports=port,
+        approver=approver,
+        ticket=ticket,
+        validity_days=validity_days,
+        shelf_life=shelf_life,
+        ot_exclude=ot_exclude,
+        program=program,
+        redaction=redact,
+        output=output,
+        force=force,
+        interactive=not non_interactive,
     )
+    _print_pack(result, folder)
 
 
 # --------------------------------------------------------------------------- policy
@@ -1120,12 +1267,78 @@ def audit_verify() -> None:
 @scope_app.command("hash")
 @cli_errors
 def scope_hash(scope: ScopeOpt = DEFAULT_SCOPE) -> None:
-    """Print the scope hash and the DNS TXT record that proves domain control."""
+    """Print the scope hash, and the DNS TXT records that prove domain control."""
     loaded = load_scope(scope)
     digest = loaded.sha256()
     console.print(digest)
-    for name in proof_names(loaded):
-        err.print(proof_record(name, digest))
+    names = proof_names(loaded)
+    if not names:
+        return
+    signer, problem = scope_signer(loaded)
+    if signer:
+        err.print("DNS record naming the signing key (stays valid when the scope is renewed):")
+        for record in preferred_records(loaded):
+            err.print(f"  {record}", soft_wrap=True)
+        err.print("Or, valid for this exact file only:")
+    elif problem:
+        err.print(f"warning: {problem}; re-sign it with: spektri scope sign --scope {scope}")
+    indent = "  " if signer else ""
+    for name in names:
+        err.print(indent + proof_record(name, digest), soft_wrap=True)
+
+
+@scope_app.command("sign")
+@cli_errors
+def scope_sign(scope: ScopeOpt = DEFAULT_SCOPE) -> None:
+    """Sign a scope file with your Spektri key, so that one DNS record naming the key
+    approves it and keeps approving it when the scope is renewed."""
+    loaded = load_scope(scope)
+    signed = sign_scope(loaded, load_or_create_signing_key())
+    write_scope(scope, signed)
+    console.print(f"signed {scope} with {signed.signing_key}")
+    wizard.print_dns_records(signed)
+
+
+@scope_app.command("renew")
+@cli_errors
+def scope_renew(
+    scope: ScopeOpt = DEFAULT_SCOPE,
+    days: Annotated[
+        int | None,
+        typer.Option("--days", help="New validity in days (default: as long as before)."),
+    ] = None,
+    approver: Annotated[
+        str | None, typer.Option("--approver", help="A new approver, if it changed.")
+    ] = None,
+    ticket: Annotated[
+        str | None, typer.Option("--ticket", help="A new approval ticket, if there is one.")
+    ] = None,
+) -> None:
+    """Make a scope valid from today again, and sign it. Targets stay the same."""
+    loaded = load_scope(scope)
+    before, _ = scope_signer(loaded)
+    renewed = renew_scope(loaded, today=date.today(), days=days, approver=approver, ticket=ticket)
+    renewed = sign_scope(renewed, load_or_create_signing_key())
+    write_scope(scope, renewed)
+    console.print(
+        f"renewed {scope}: valid from {renewed.valid_from} until {renewed.valid_until}, "
+        f"approved by {renewed.approver} (ticket {renewed.ticket})"
+    )
+    if proof_names(renewed):
+        if before == renewed.signing_key:
+            console.print("DNS records that name your signing key stay valid: nothing to change.")
+        else:
+            if before:
+                err.print(
+                    f"[yellow]warning:[/] the scope was signed by another key ({escape(before)}); "
+                    "DNS records naming that key do not approve it now.",
+                    markup=True,
+                    soft_wrap=True,
+                )
+            wizard.print_dns_records(renewed)
+    if load_pack(scope.parent) is None and file_present(scope.parent / "assets.yaml"):
+        console.print("To send a client the renewed pack, run:")
+        console.print(f"  spektri pack --dir {scope.parent}", soft_wrap=True)
 
 
 @scope_app.command("show")
@@ -1136,6 +1349,12 @@ def scope_show(scope: ScopeOpt = DEFAULT_SCOPE) -> None:
     guard = ScopeGuard(loaded)
     for key, value in scope_summary(loaded).items():
         console.print(f"{key:<12} {value}")
+    if guard.signer:
+        console.print(f"{'signed by':<12} {guard.signer}")
+    elif guard.signature_problem:
+        console.print(f"{'signature':<12} not valid: {guard.signature_problem}")
+    else:
+        console.print(f"{'signature':<12} none (spektri scope sign adds one)")
     specs = guard.planned_targets()
     console.print(f"\n{plural(len(specs), 'planned endpoint')}:")
     for spec in specs[:50]:
@@ -1151,6 +1370,7 @@ def where() -> None:
     console.print(f"data      {data_dir()}")
     console.print(f"database  {db_path()}")
     console.print(f"policies  {installed_policy_dir()}")
+    console.print(f"scope key {signing_key_path()}")
 
 
 def main() -> None:

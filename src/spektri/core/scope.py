@@ -1,8 +1,10 @@
 """Scope file and Scope Guard (spec 4.1, 7).
 
 Nothing is probed unless it matches an approved, unexpired ``scope.yaml``. Internet
-targets additionally need a DNS TXT record ``_spektri-scope.<domain>`` that contains
-the scope hash. Out-of-scope targets are refused, logged and never contacted.
+targets additionally need a DNS TXT record at ``_spektri-scope.<domain>``. It holds
+either the scope hash (valid for that exact file) or ``spektri-key=ed25519:<key>``, the
+public key that signed the scope file (valid for every scope that key signs, so it
+survives renewals). Out-of-scope targets are refused, logged and never contacted.
 
 The guard also keeps the set of (IP, port) pairs it approved. The single network
 entry point (:mod:`spektri.core.net`) asks the guard before every connection, so a
@@ -11,6 +13,8 @@ collector cannot reach an address the guard did not approve.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import fnmatch
 import hashlib
 import ipaddress
@@ -24,6 +28,8 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import yaml
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from spektri.core import dnstxt
@@ -36,6 +42,9 @@ LARGE_SCOPE_ADDRESSES = 2**16  # larger than a /16 needs --confirm-large-scope
 # authorize hosts named with --target.
 MAX_ENUMERATED_ADDRESSES = 2**20
 PROOF_LABEL = "_spektri-scope"
+KEY_PREFIX = "ed25519:"
+SIGNATURE_CONTEXT = b"spektri-scope-v1\x00"
+SIGNATURE_FIELDS = frozenset({"signing_key", "signature"})
 MAX_HOSTNAME = 253
 _LABEL = re.compile(r"^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$")
 
@@ -225,9 +234,13 @@ class ScopeFile(BaseModel):
     valid_until: date
     targets: Targets
     exclude: Exclusions = Field(default_factory=Exclusions)
+    # Optional: the key that signed this scope ("ed25519:<base64>") and its signature.
+    signing_key: str | None = None
+    signature: str | None = None
 
     def canonical_json(self) -> bytes:
-        data = self.model_dump(mode="json")
+        """The scope's content without its signature: what the hash and signature cover."""
+        data = self.model_dump(mode="json", exclude=set(SIGNATURE_FIELDS))
         return json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
     def sha256(self) -> str:
@@ -278,12 +291,39 @@ def default_scope(
 def dump_scope(scope: ScopeFile) -> str:
     header = (
         "# Spektri scope file. Every target must match this file before it is probed.\n"
-        "# Internet targets also need a DNS TXT record: "
-        f"{PROOF_LABEL}.<domain> containing the scope hash.\n"
-        "# Show the hash with: spektri scope hash\n"
+        f"# Internet targets also need a DNS TXT record at {PROOF_LABEL}.<domain>.\n"
+        "# Show the record with: spektri scope hash\n"
     )
-    body = yaml.safe_dump(scope.model_dump(mode="json"), sort_keys=False, allow_unicode=True)
+    if scope.signature:
+        header += (
+            "# This file is signed: edit it only with 'spektri scope renew' or re-sign it\n"
+            "# afterwards with 'spektri scope sign'.\n"
+        )
+    data = scope.model_dump(mode="json")
+    for name in SIGNATURE_FIELDS:
+        if data.get(name) is None:
+            data.pop(name, None)
+    body = yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
     return header + body
+
+
+def scope_signer(scope: ScopeFile) -> tuple[str | None, str | None]:
+    """(the signing key if the signature verifies, a problem to report if it does not)."""
+    if not scope.signing_key and not scope.signature:
+        return None, None
+    if not scope.signing_key or not scope.signature:
+        return None, "the scope has a signing key or a signature, but not both"
+    if not scope.signing_key.startswith(KEY_PREFIX):
+        return None, "the scope's signing key is not an ed25519 key"
+    try:
+        raw = base64.b64decode(scope.signing_key[len(KEY_PREFIX) :], validate=True)
+        signature = base64.b64decode(scope.signature, validate=True)
+        Ed25519PublicKey.from_public_bytes(raw).verify(
+            signature, SIGNATURE_CONTEXT + scope.canonical_json()
+        )
+    except (ValueError, binascii.Error, InvalidSignature):
+        return None, "the scope was changed after it was signed (the signature does not match)"
+    return scope.signing_key, None
 
 
 @dataclass(frozen=True)
@@ -340,8 +380,12 @@ class ScopeGuard:
     _approved: set[tuple[str, int]] = field(default_factory=set)
     _proof_cache: dict[str, bool] = field(default_factory=dict)
     refused: list[tuple[str, str]] = field(default_factory=list)
+    signer: str | None = field(init=False, default=None)
+    signature_problem: str | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
+        # A broken signature only withdraws the DNS key proof; hash proof still works.
+        self.signer, self.signature_problem = scope_signer(self.scope)
         self._networks: list[IpNetwork] = [
             ipaddress.ip_network(c, strict=False) for c in self.scope.targets.cidrs
         ]
@@ -470,12 +514,21 @@ class ScopeGuard:
     def _missing_proof_reason(self, host: str) -> str:
         # Name the real record names: the host itself or any parent domain the owner controls.
         names = ", ".join(f"{PROOF_LABEL}.{domain}" for domain in _proof_domains(host))
-        return (
+        if self.signer:
+            return (
+                f'internet target lacks DNS proof: publish a TXT record "spektri-key='
+                f'{self.signer}" at one of: {names} (it stays valid when the scope is '
+                "renewed; `spektri scope hash` prints it)"
+            )
+        reason = (
             f'internet target lacks DNS proof: publish a TXT record "spektri-scope='
             f'{self.scope_sha256}" at one of: {names} '
             "(the record changes whenever the scope file changes; "
             "`spektri scope hash` prints it)"
         )
+        if self.signature_problem:
+            reason += f". A key record does not apply: {self.signature_problem}"
+        return reason
 
     def has_dns_proof(self, host: str) -> bool:
         for domain in _proof_domains(host):
@@ -487,7 +540,9 @@ class ScopeGuard:
                 except Exception:
                     records = []
                 self._proof_cache[domain] = any(
-                    _txt_has_hash(r, self.scope_sha256) for r in records
+                    _txt_has_hash(r, self.scope_sha256)
+                    or (self.signer is not None and _txt_has_key(r, self.signer))
+                    for r in records
                 )
             if self._proof_cache[domain]:
                 return True
@@ -556,9 +611,28 @@ def proof_record(name: str, scope_hash: str) -> str:
     return f'{PROOF_LABEL}.{name}. IN TXT "spektri-scope={scope_hash}"'
 
 
+def key_record(name: str, signing_key: str) -> str:
+    return f'{PROOF_LABEL}.{name}. IN TXT "spektri-key={signing_key}"'
+
+
+def preferred_records(scope: ScopeFile) -> list[str]:
+    """The DNS records to publish: the key record for a signed scope (it survives
+    renewals), else the hash record for this exact file."""
+    signer, _ = scope_signer(scope)
+    if signer:
+        return [key_record(name, signer) for name in proof_names(scope)]
+    digest = scope.sha256()
+    return [proof_record(name, digest) for name in proof_names(scope)]
+
+
 def _proof_domains(host: str) -> list[str]:
     labels = host.split(".")
     return [".".join(labels[i:]) for i in range(len(labels) - 1)] or [host]
+
+
+def _txt_has_key(record: str, signing_key: str) -> bool:
+    # Base64 is case-sensitive: compare exactly, token by token.
+    return f"spektri-key={signing_key}" in re.split(r"[\s;]+", record.strip())
 
 
 def _txt_has_hash(record: str, scope_hash: str) -> bool:

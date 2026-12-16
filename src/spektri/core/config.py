@@ -34,6 +34,7 @@ class Settings(BaseModel):
     policy: PolicySettings = Field(default_factory=PolicySettings)
     telemetry: bool = False  # documented for transparency; nothing reads it as "on"
     keep_runs: int = 20
+    consultant: str | None = None  # who prepares assessment packs (spektri new-client)
 
 
 def load_settings(path: Path | None = None) -> Settings:
