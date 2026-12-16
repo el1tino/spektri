@@ -151,6 +151,11 @@ def main(argv: list[str]) -> int:
             write_schema()
         elif command == "keygen" and len(args) == 1:
             keydir = Path(args[0])
+            if keydir.resolve().is_relative_to(ROOT):
+                raise ToolError(
+                    f"{keydir} is inside the repository; keep the private keys outside it, "
+                    "for example in a folder in your home directory or on a USB drive"
+                )
             if any((keydir / name).exists() for name in KEY_FILES):
                 raise ToolError(f"{keydir} already holds keys; use an empty directory")
             require_mldsa()

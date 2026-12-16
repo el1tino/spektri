@@ -22,10 +22,14 @@ holds them.
 You need:
 
 - the computer you normally work on, with this repository and Python 3.12 or newer;
-- two USB drives encrypted with BitLocker To Go (right-click the drive in Explorer, then
-  *Turn on BitLocker*): one for the keys, one as a backup. Below, the key drive is `E:`.
-  Windows Home cannot turn BitLocker on. The private keys are still encrypted with your
-  passphrase, so plain USB drives kept somewhere safe are acceptable there.
+- a place for the keys outside the repository, and a second place for a backup. Best:
+  two USB drives encrypted with BitLocker To Go (right-click the drive in Explorer, then
+  *Turn on BitLocker*; Windows Home cannot, and plain drives kept somewhere safe are
+  acceptable there). Without USB drives, use a folder in your home directory that is not
+  synced to the cloud, such as `C:\Users\dano3\spektri-keys`, and keep the backup in
+  cloud storage, with the passphrase only in your password manager. You can move the
+  keys to a USB drive later without generating new ones. Below, the key folder is
+  `E:\spektri-keys`; use your own path instead.
 
 In Windows PowerShell (run each line on its own; PowerShell 5.1 has no `&&`):
 
@@ -63,8 +67,9 @@ python tools\policy_sign.py keygen E:\spektri-keys
 ```
 
 It asks for a passphrase twice. Type it rather than pasting it, and keep to letters and
-digits that sit in the same place on every keyboard layout; a long phrase of ordinary
-words is fine. It encrypts the private keys, so store it in your password manager. The
+digits that sit in the same place on every keyboard layout; a phrase of five or six
+random ordinary words is good. It encrypts the private keys, so it is what protects any
+copy of them: store it in your password manager. The
 command then:
 
 1. writes `ed25519.pem`, `mldsa65.pem` and `ed25519.keyid` to `E:\spektri-keys`;
@@ -72,8 +77,8 @@ command then:
    (`"development": false`);
 3. re-signs every bundle in `src\spektri\policy\bundles` and verifies the result.
 
-Copy `E:\spektri-keys` to the backup drive, eject both drives and reconnect to the
-network. Then check and commit only the public half:
+Copy the key folder to your backup (the second drive, or cloud storage), eject any
+drives and reconnect to the network. Then check and commit only the public half:
 
 ```powershell
 python tools\release_check.py

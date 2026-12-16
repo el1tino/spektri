@@ -104,3 +104,12 @@ def test_git_never_converts_line_endings_of_signed_files() -> None:
         cwd=ROOT, capture_output=True, text=True, check=True,
     ).stdout  # fmt: skip
     assert out.count(": text: unset") == len(paths), out
+
+
+def test_keygen_refuses_to_write_keys_inside_the_repository(
+    policy_sign: ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    keydir = ROOT / "spektri-keys-test"
+    assert policy_sign.main(["keygen", str(keydir)]) == 1
+    assert "inside the repository" in capsys.readouterr().err
+    assert not keydir.exists()
