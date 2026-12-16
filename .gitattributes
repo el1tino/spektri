@@ -3,5 +3,5 @@
 src/spektri/policy/bundles/** -text
 src/spektri/policy/keys/** -text
 
-# Shell scripts run under Git for Windows' sh too, which fails on CRLF line endings.
+# The lab's shell scripts run in Linux containers, which fail on CRLF line endings.
 *.sh text eol=lf

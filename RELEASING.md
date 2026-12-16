@@ -1,30 +1,11 @@
 # Releasing Spektri
 
-Only the owner releases Spektri, from the owner's own GitHub account, with signed commits
-and tags. The `release` workflow checks every `v*` tag, fails while anything below is
-missing, and then builds and tests the downloads for Windows, macOS and Linux.
-
-## Signing commits that were pushed unsigned
-
-Commits pushed from somewhere that cannot use your signing key arrive unsigned.
-`tools/resign.sh` signs them with your key and pushes them back; the files, messages and
-authors stay the same. Set it up once, in the repository:
-
-```powershell
-git config alias.resign "!sh tools/resign.sh"
-```
-
-Then, whenever there are unsigned commits, run:
-
-```powershell
-git resign
-```
-
-It pulls, finds the commits after the newest signed one, checks that each names you as
-author and committer, signs them (git asks for your key's passphrase once per commit)
-and pushes. It stops without changing anything if a commit names someone else, if you
-have uncommitted changes, or if your branch has commits that are not on GitHub. If the
-passphrase is mistyped, nothing changes: run it again.
+Only the owner releases Spektri, from the owner's own GitHub account. Git commits and
+tags are not signed: the owner decided against it, and every commit is still authored by
+the owner's account (the `ci` workflow checks that). What Spektri itself trusts is
+signed separately: the policy bundles, with the keys below. The `release` workflow
+checks every `v*` tag, fails while anything below is missing, and then builds and tests
+the downloads for Windows, macOS and Linux.
 
 ## 1. Replace the development policy keys (once, before the first release)
 
@@ -99,7 +80,7 @@ python tools\release_check.py
 python tools\policy_sign.py check
 git add src/spektri/policy/keys/keyring.json src/spektri/policy/bundles
 git status
-git commit -S -m "Pin the release policy signing keys"
+git commit -m "Pin the release policy signing keys"
 git push
 ```
 
@@ -123,7 +104,7 @@ Without the bundle argument it re-signs every built-in bundle.
 
 ## 3. Tag a release
 
-1. Set the version in `src/spektri/__init__.py` and commit it (signed).
+1. Set the version in `src/spektri/__init__.py` and commit it.
 2. Run `python tools\release_check.py v0.1.0` with the new version. It checks the keyring,
    every bundle's signatures and expiry, and that the tag matches the version.
 3. Renew the dates that lapse: `Expires` in `docs/security.txt` (less than a year
@@ -131,11 +112,9 @@ Without the bundle argument it re-signs every built-in bundle.
 4. Tag and push:
 
    ```powershell
-   git tag -s v0.1.0 -m "Spektri 0.1.0"
+   git tag -a v0.1.0 -m "Spektri 0.1.0"
    git push origin v0.1.0
    ```
-
-   `-s` signs the tag with the same SSH key that signs your commits.
 
 ## 4. Publish the downloads
 

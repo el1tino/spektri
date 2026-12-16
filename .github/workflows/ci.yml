@@ -58,7 +58,7 @@ jobs:
           fi
           if [ -n "$dependabot" ]; then
             echo "::notice::Dependabot's update cannot be merged as it is. Apply it as your own commit:" \
-              "git cherry-pick $dependabot, then git commit --amend --reset-author --no-edit -S," \
+              "git cherry-pick $dependabot, then git commit --amend --reset-author --no-edit," \
               "push, and close this pull request."
           fi
           exit "$bad"
